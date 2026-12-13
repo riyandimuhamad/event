@@ -2,6 +2,49 @@
 
 Dokumentasi perubahan, penambahan dependensi, dan pencatatan keputusan per milestone sesuai aturan di `rules.md`.
 
+## [0.4.0] - 2026-12-13
+
+### Mulai dari nol: tanpa EO dan event bawaan
+- **Seed hanya berisi akun** (9 akun, satu per peran, kata sandi `eventops2026`). Tidak ada organisasi, event, atau data operasional; semua dibuat lewat aplikasi. Daftar akun dan langkah menyiapkan EO ada di `docs/AKUN.md`. Seed menolak berjalan di `NODE_ENV=production` kecuali `SEED_ALLOW_PRODUCTION=true`.
+- **Login standar**: tombol "masuk sebagai" (akun demo) dihapus dari halaman login. Halaman masuk/daftar dengan tata letak dua kolom, petunjuk "Lupa kata sandi?".
+- **Daftar akun tidak lagi membuat organisasi**. Akun baru diarahkan ke `/onboarding`: membuat EO sendiri (menjadi Owner) atau menunggu ditambahkan oleh pengelola EO. Organisasi tambahan lewat `/onboarding/new`.
+- **Penautan akun lewat email**: saat panitia, volunteer, sponsor, vendor, atau talent dibuat dengan email akun yang sudah terdaftar, akun langsung tertaut dan masuk ke organisasi. Akun yang mendaftar belakangan ditautkan saat masuk pertama (`MembershipService.claimPendingLinks`).
+
+### Manajemen organisasi & tim
+- Halaman **Pengaturan** (`/[org]/settings`): profil organisasi, anggota tim, akun saya.
+- Tambah anggota dengan peran Owner/Admin/Anggota. Email baru dibuatkan akun dengan kata sandi sementara yang ditampilkan sekali. Ubah peran, keluarkan anggota (minimal satu Owner, hanya Owner yang mengelola Owner, tidak bisa mengeluarkan diri sendiri).
+- **Atur ulang kata sandi anggota** oleh Owner/Admin (tidak ada kanal email). Ditolak jika akun juga dipakai di organisasi lain, supaya admin satu EO tidak bisa mengambil alih akun di EO lain.
+- Ubah profil dan kata sandi sendiri. Semua perubahan tercatat di audit log (`organization.updated`, `member.added`, `member.role_changed`, `member.removed`, `member.password_reset`).
+- Endpoint: `POST /api/v1/organizations`, `PATCH /api/v1/organizations/[slug]`, `GET|POST /api/v1/organizations/[slug]/members`, `PATCH|DELETE /api/v1/organizations/[slug]/members/[memberId]`, `POST …/members/[memberId]/reset-password`, `PATCH /api/v1/account`, `POST /api/v1/account/password`.
+
+### Fitur yang sebelumnya hanya ada di seed
+- **Slot konsumsi** kini bisa dibuat Event Manager dari halaman Hari H (`POST /api/v1/consumption/slots`). Sebelumnya slot hanya berasal dari seed, sehingga konsumsi tidak bisa dipakai pada event baru.
+- **Pesanan vendor** bisa dibuat dan statusnya dijalankan `DRAFT → CONFIRMED → DELIVERED → PAID` (atau dibatalkan) dari halaman Vendor (`POST /api/v1/vendors/[id]/orders`, `PATCH …/orders/[orderId]`).
+- **Scan QR dengan kamera** di pos check-in memakai `BarcodeDetector` bawaan browser (tanpa dependensi baru); browser yang belum mendukung mendapat petunjuk untuk mengetik kode.
+
+### Keamanan & perbaikan bug
+- **Isolasi tenant**: `getCurrentActor` kini memastikan `eventId` milik organisasi di URL. Sebelumnya Owner EO lain bisa mengirim `eventId` milik EO lain dan bertindak dengan perannya sendiri. Penambahan kru vendor juga memeriksa vendor milik organisasi.
+- Pembatasan percobaan: login 8×/15 menit per IP+email, daftar 10×/jam per IP, ganti kata sandi dibatasi. `AUTH_SECRET` wajib (≥ 32 karakter) di produksi.
+- Respons API dengan nilai `BigInt` (fee talent, nilai sponsor, ukuran file) gagal diserialisasi dan mengembalikan error 400 walau data tersimpan; kini dikonversi di `jsonSuccess`.
+- Kode volunteer dibuat di dalam transaksi dengan advisory lock (sebelumnya bisa bentrok saat dua orang menambah bersamaan); impor CSV berjalan dalam satu transaksi.
+- Ubah volunteer tidak lagi menimpa shift yang sudah check-in, ukuran kaos tidak bisa diganti setelah kaos diambil (B5), divisi/shift divalidasi milik event yang sama.
+- Jam check-in di daftar volunteer kini memakai WIB (sebelumnya zona server/browser, berbeda dengan halaman Hari H).
+- Halaman 404 kustom gagal dirender karena memanggil fungsi dari modul klien; `buttonClass` dipindah ke modul bersama.
+- Tata letak mobile: grid tidak lagi melebar karena tabel (horizontal scroll di Ringkasan), tabel Volunteer dan Panitia menjadi kartu di layar kecil, baris aksi vendor tidak terpotong.
+
+### Desain
+- Sistem desain v2: palet stone hangat dengan aksen maroon, bayangan tipis hanya di kartu/menu/modal, metrik dalam satu panel bergaris (`MetricGrid`), tab bergaris bawah, input 36 px.
+- App shell: pemilih organisasi, breadcrumb Organisasi › Event › Halaman dengan pemilih event di header, menu akun, logo baru.
+- Halaman Event kosong menampilkan langkah awal (buat event, undang tim, divisi & shift, rekrut volunteer).
+- Skeleton saat memuat halaman event, halaman error dan 404.
+- Istilah "relawan" diseragamkan menjadi "Volunteer"; "password" menjadi "kata sandi".
+
+### Tes
+- Tes integrasi layanan tidak lagi bergantung pada seed: organisasi, event, divisi, shift, volunteer, slot, vendor, dan benefit dibuat di `beforeAll` dan dihapus di `afterAll`. Tes yang sebelumnya dilewati diam-diam bila data tidak ada (`if (benefit)`) kini gagal jika fixture hilang.
+
+### Dependensi baru
+- Tidak ada.
+
 ## [0.3.0] - 2026-12-13
 
 ### Alur end-to-end & perapian UI/UX

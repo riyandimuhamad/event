@@ -23,7 +23,7 @@ import {
   Modal,
   PageHeader,
   SearchInput,
-  StatCard,
+  MetricGrid, StatCard,
   Tabs,
   Badge,
   Progress,
@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/kit';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useToast } from '@/components/ui/Toast';
+import { formatTime } from '@/lib/format';
 import { VolunteerIdCard } from './volunteer-id-card';
 import { VolunteerImportModal } from './volunteer-import-modal';
 
@@ -340,6 +341,69 @@ export function VolunteersClient({
 
   /* -------------------------------------------------------------- render */
 
+  const renderShift = (v: (typeof filtered)[number]) => {
+    const vs = v.shifts[0];
+    return (
+      vs ? (
+        <>
+          <p className="text-[13px]">{vs.shift.name}</p>
+          {vs.checkedInAt ? (
+            <p className="text-xs text-success">
+              Check-in{' '}
+              {formatTime(vs.checkedInAt)}
+            </p>
+          ) : (
+            <p className="text-xs text-text-muted">Belum check-in</p>
+          )}
+        </>
+      ) : (
+        <span className="text-xs text-text-subtle">Belum ada shift</span>
+      )
+    );
+  };
+
+  const renderActions = (v: (typeof filtered)[number]) => (
+    <div className="flex items-center justify-end gap-1">
+      {v.registrationStatus === 'PENDING' && canApproveVol(v) && (
+        <>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<Check className="w-3.5 h-3.5 text-success" />}
+            loading={busyId === v.id}
+            onClick={() => setStatus(v, 'APPROVED')}
+          >
+            Terima
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`Tolak ${v.fullName}`}
+            disabled={busyId === v.id}
+            onClick={() => setStatus(v, 'REJECTED')}
+          >
+            <X className="w-3.5 h-3.5" />
+          </Button>
+        </>
+      )}
+      {v.registrationStatus === 'APPROVED' && (
+        <Button size="sm" variant="ghost" aria-label={`ID card ${v.fullName}`} onClick={() => setIdCardVol(v)}>
+          <IdCard className="w-3.5 h-3.5" />
+        </Button>
+      )}
+      {canManage && (
+        <>
+          <Button size="sm" variant="ghost" aria-label={`Ubah ${v.fullName}`} onClick={() => openEdit(v)}>
+            <Pencil className="w-3.5 h-3.5" />
+          </Button>
+          <Button size="sm" variant="ghost" aria-label={`Hapus ${v.fullName}`} onClick={() => remove(v)}>
+            <Trash2 className="w-3.5 h-3.5" />
+          </Button>
+        </>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -367,12 +431,12 @@ export function VolunteersClient({
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <MetricGrid>
         <StatCard label="Terdaftar" value={stats.total} />
         <StatCard label="Diterima" value={stats.approved} tone="success" />
         <StatCard label="Menunggu seleksi" value={stats.pending} tone={stats.pending > 0 ? 'warning' : 'neutral'} />
         <StatCard label="Sudah check-in" value={stats.checkedIn} />
-      </div>
+      </MetricGrid>
 
       <Tabs
         value={tab}
@@ -434,7 +498,7 @@ export function VolunteersClient({
             />
           ) : (
             <>
-              <div className="overflow-x-auto">
+              <div className="hidden overflow-x-auto md:block">
                 <table className="table-base">
                   <thead>
                     <tr>
@@ -447,89 +511,48 @@ export function VolunteersClient({
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.slice(0, limit).map((v) => {
-                      const vs = v.shifts[0];
-                      return (
-                        <tr key={v.id}>
-                          <td className="min-w-[200px]">
-                            <p className="font-medium">{v.fullName}</p>
-                            <p className="text-xs text-text-muted">
-                              <span className="font-mono">{v.code}</span>
-                              {v.phone && <span> · {v.phone}</span>}
-                            </p>
-                          </td>
-                          <td className="whitespace-nowrap text-text-muted">{v.division?.name || '—'}</td>
-                          <td className="min-w-[160px]">
-                            {vs ? (
-                              <>
-                                <p className="text-[13px]">{vs.shift.name}</p>
-                                {vs.checkedInAt ? (
-                                  <p className="text-xs text-success">
-                                    Check-in{' '}
-                                    {new Date(vs.checkedInAt).toLocaleTimeString('id-ID', {
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    })}
-                                  </p>
-                                ) : (
-                                  <p className="text-xs text-text-muted">Belum check-in</p>
-                                )}
-                              </>
-                            ) : (
-                              <span className="text-xs text-text-subtle">Belum ada shift</span>
-                            )}
-                          </td>
-                          <td className="text-center font-mono text-xs">{v.shirtSize || '—'}</td>
-                          <td>
-                            <StatusBadge status={v.registrationStatus} context="volunteer" />
-                          </td>
-                          <td>
-                            <div className="flex items-center justify-end gap-1">
-                              {v.registrationStatus === 'PENDING' && canApproveVol(v) && (
-                                <>
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    icon={<Check className="w-3.5 h-3.5 text-success" />}
-                                    loading={busyId === v.id}
-                                    onClick={() => setStatus(v, 'APPROVED')}
-                                  >
-                                    Terima
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    aria-label={`Tolak ${v.fullName}`}
-                                    disabled={busyId === v.id}
-                                    onClick={() => setStatus(v, 'REJECTED')}
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </Button>
-                                </>
-                              )}
-                              {v.registrationStatus === 'APPROVED' && (
-                                <Button size="sm" variant="ghost" aria-label={`ID card ${v.fullName}`} onClick={() => setIdCardVol(v)}>
-                                  <IdCard className="w-3.5 h-3.5" />
-                                </Button>
-                              )}
-                              {canManage && (
-                                <>
-                                  <Button size="sm" variant="ghost" aria-label={`Ubah ${v.fullName}`} onClick={() => openEdit(v)}>
-                                    <Pencil className="w-3.5 h-3.5" />
-                                  </Button>
-                                  <Button size="sm" variant="ghost" aria-label={`Hapus ${v.fullName}`} onClick={() => remove(v)}>
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </Button>
-                                </>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {filtered.slice(0, limit).map((v) => (
+                      <tr key={v.id}>
+                        <td className="min-w-[200px]">
+                          <p className="font-medium">{v.fullName}</p>
+                          <p className="text-xs text-text-muted">
+                            <span className="font-mono">{v.code}</span>
+                            {v.phone && <span> · {v.phone}</span>}
+                          </p>
+                        </td>
+                        <td className="whitespace-nowrap text-text-muted">{v.division?.name || '—'}</td>
+                        <td className="min-w-[160px]">{renderShift(v)}</td>
+                        <td className="text-center font-mono text-xs">{v.shirtSize || '—'}</td>
+                        <td>
+                          <StatusBadge status={v.registrationStatus} context="volunteer" />
+                        </td>
+                        <td>{renderActions(v)}</td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
+              <ul className="divide-y divide-border-subtle md:hidden">
+                {filtered.slice(0, limit).map((v) => (
+                  <li key={v.id} className="px-4 py-3.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-text">{v.fullName}</p>
+                        <p className="text-xs text-text-muted">
+                          <span className="font-mono">{v.code}</span>
+                          {v.division?.name && <span> · {v.division.name}</span>}
+                          {v.shirtSize && <span> · Kaos {v.shirtSize}</span>}
+                        </p>
+                      </div>
+                      <StatusBadge status={v.registrationStatus} context="volunteer" />
+                    </div>
+                    <div className="mt-2 flex items-end justify-between gap-3">
+                      <div className="min-w-0">{renderShift(v)}</div>
+                      {renderActions(v)}
+                    </div>
+                  </li>
+                ))}
+              </ul>
               <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-3 text-[13px] text-text-muted">
                 <span>
                   Menampilkan {Math.min(limit, filtered.length)} dari {filtered.length}
@@ -631,7 +654,7 @@ export function VolunteersClient({
           </>
         }
       >
-        <form id="volunteer-form" onSubmit={submitVolunteer} className="grid gap-4 sm:grid-cols-2" noValidate>
+        <form id="volunteer-form" onSubmit={submitVolunteer} className="grid grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
           <Field label="Nama lengkap" required className="sm:col-span-2">
             {(id) => (
               <input id={id} value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} className="input" autoFocus />
@@ -733,7 +756,7 @@ export function VolunteersClient({
           </>
         }
       >
-        <form id="shift-form" onSubmit={submitShift} className="grid gap-4 sm:grid-cols-2" noValidate>
+        <form id="shift-form" onSubmit={submitShift} className="grid grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
           <Field label="Nama shift" required className="sm:col-span-2">
             {(id) => (
               <input

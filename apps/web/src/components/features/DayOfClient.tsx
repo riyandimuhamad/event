@@ -2,10 +2,11 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { CheckCircle2, AlertTriangle, XCircle, CloudOff, RefreshCw, Lock, Unlock, ScanLine, Users, Utensils } from 'lucide-react';
-import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, Progress, SearchInput, Segmented, StatCard, Tabs, apiRequest, cn } from '@/components/ui/kit';
+import { CheckCircle2, AlertTriangle, XCircle, CloudOff, RefreshCw, Lock, Unlock, ScanLine, Users, Utensils, Plus, Camera } from 'lucide-react';
+import { Badge, Button, Card, CardHeader, EmptyState, Field, Modal, PageHeader, Progress, SearchInput, Segmented, MetricGrid, StatCard, Tabs, apiRequest, cn } from '@/components/ui/kit';
 import { useToast } from '@/components/ui/Toast';
 import { formatTime } from '@/lib/format';
+import { QrScannerModal } from './qr-scanner';
 
 interface Slot {
   id: string;
@@ -56,6 +57,129 @@ interface Props {
   slots: Slot[];
   initialSlotId: string;
   initialRecipients: Recipient[];
+}
+
+const SLOT_KINDS: Array<{ value: string; label: string; start: string; end: string }> = [
+  { value: 'BREAKFAST', label: 'Sarapan', start: '06:30', end: '08:30' },
+  { value: 'LUNCH', label: 'Makan siang', start: '11:30', end: '13:30' },
+  { value: 'DINNER', label: 'Makan malam', start: '17:30', end: '19:30' },
+  { value: 'SNACK', label: 'Snack', start: '15:00', end: '16:00' },
+  { value: 'DRINK', label: 'Minuman', start: '08:00', end: '22:00' },
+];
+
+function todayInput() {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function SlotModal({
+  open,
+  onClose,
+  onCreated,
+  orgSlug,
+  eventId,
+  approvedCount,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onCreated: (slot: Slot) => void;
+  orgSlug: string;
+  eventId: string;
+  approvedCount: number;
+}) {
+  const initial = { kind: 'LUNCH', label: 'Makan siang', date: todayInput(), start: '11:30', end: '13:30', target: '' };
+  const [form, setForm] = useState(initial);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setForm(initial);
+      setError(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const pickKind = (kind: string) => {
+    const k = SLOT_KINDS.find((x) => x.value === kind)!;
+    setForm((f) => ({ ...f, kind, start: k.start, end: k.end, label: SLOT_KINDS.some((x) => x.label === f.label) || !f.label ? k.label : f.label }));
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const startsAt = new Date(`${form.date}T${form.start}`);
+    const endsAt = new Date(`${form.date}T${form.end}`);
+    if (endsAt <= startsAt) return setError('Jam selesai harus setelah jam mulai');
+    setSaving(true);
+    try {
+      const slot = await apiRequest<Slot>(`/api/v1/consumption/slots?orgSlug=${orgSlug}&eventId=${eventId}`, {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: form.kind,
+          label: form.label,
+          startsAt: startsAt.toISOString(),
+          endsAt: endsAt.toISOString(),
+          targetRecipients: form.target ? Number(form.target) : undefined,
+        }),
+      });
+      onCreated({ ...slot, startsAt: new Date(slot.startsAt).toISOString(), endsAt: new Date(slot.endsAt).toISOString() });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Tambah slot konsumsi"
+      description="Satu slot = satu kali pembagian makan atau minum untuk volunteer yang hadir hari itu."
+      footer={
+        <>
+          <Button onClick={onClose}>Batal</Button>
+          <Button type="submit" form="slot-form" variant="primary" loading={saving}>
+            Simpan slot
+          </Button>
+        </>
+      }
+    >
+      <form id="slot-form" onSubmit={submit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {error && <p className="sm:col-span-2 rounded-md border border-danger/20 bg-danger-subtle px-3 py-2 text-[13px] text-danger">{error}</p>}
+        <Field label="Jenis" required>
+          {(id) => (
+            <select id={id} className="input" value={form.kind} onChange={(e) => pickKind(e.target.value)}>
+              {SLOT_KINDS.map((k) => (
+                <option key={k.value} value={k.value}>
+                  {k.label}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field label="Nama slot" required>
+          {(id) => <input id={id} className="input" value={form.label} onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))} placeholder="Makan siang hari 1" />}
+        </Field>
+        <Field label="Tanggal" required className="sm:col-span-2">
+          {(id) => <input id={id} type="date" className="input" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} />}
+        </Field>
+        <Field label="Mulai" required>
+          {(id) => <input id={id} type="time" className="input" value={form.start} onChange={(e) => setForm((f) => ({ ...f, start: e.target.value }))} />}
+        </Field>
+        <Field label="Selesai" required>
+          {(id) => <input id={id} type="time" className="input" value={form.end} onChange={(e) => setForm((f) => ({ ...f, end: e.target.value }))} />}
+        </Field>
+        <Field label="Target porsi" className="sm:col-span-2" hint={`Kosongkan untuk memakai jumlah volunteer diterima (${approvedCount}).`}>
+          {(id) => (
+            <input id={id} type="number" min={1} inputMode="numeric" className="input" value={form.target} onChange={(e) => setForm((f) => ({ ...f, target: e.target.value }))} />
+          )}
+        </Field>
+      </form>
+    </Modal>
+  );
 }
 
 type CheckInResult = { tone: 'success' | 'warning' | 'danger'; title: string; detail?: string };
@@ -161,9 +285,22 @@ export function DayOfClient(props: Props) {
   const [result, setResult] = useState<CheckInResult | null>(null);
   const codeRef = useRef<HTMLInputElement>(null);
 
+  const [scanning, setScanning] = useState(false);
+  // The scanner callback is stable; it always calls the latest runCheckIn (fresh online state).
+  const runCheckInRef = useRef<(raw: string) => Promise<void>>(async () => undefined);
+  const onScanned = useCallback((value: string) => {
+    setScanning(false);
+    setCode(value);
+    void runCheckInRef.current(value);
+  }, []);
+
   const submitCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    const value = code.trim().toUpperCase();
+    await runCheckIn(code);
+  };
+
+  const runCheckIn = async (raw: string) => {
+    const value = raw.trim().toUpperCase();
     if (!value) return;
     setResult(null);
 
@@ -202,6 +339,7 @@ export function DayOfClient(props: Props) {
       codeRef.current?.focus();
     }
   };
+  runCheckInRef.current = runCheckIn;
 
   // ---- Consumption
   const [slots, setSlots] = useState(props.slots);
@@ -213,6 +351,14 @@ export function DayOfClient(props: Props) {
   const [filter, setFilter] = useState<'ready' | 'served' | 'notin' | 'all'>('ready');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [slotBusy, setSlotBusy] = useState(false);
+  const [creatingSlot, setCreatingSlot] = useState(false);
+  const onSlotCreated = (created: Slot) => {
+    setCreatingSlot(false);
+    setSlots((prev) => [...prev, created].sort((a, b) => a.startsAt.localeCompare(b.startsAt)));
+    toast.success('Slot dibuat', created.label);
+    selectSlot(created.id);
+    router.refresh();
+  };
   const slot = slots.find((s) => s.id === slotId);
 
   const selectSlot = async (id: string) => {
@@ -335,19 +481,19 @@ export function DayOfClient(props: Props) {
         </div>
       )}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatCard label="Check-in hari ini" value={props.checkedInToday} hint={`dari ${approvedCount} volunteer (${attendancePct}%)`} tone="success" icon={<Users className="h-4 w-4" />} />
+      <MetricGrid>
+        <StatCard label="Check-in hari ini" value={props.checkedInToday} hint={`dari ${approvedCount} volunteer (${attendancePct}%)`} tone="success" />
         <StatCard label="Porsi terbagi" value={totalServed} hint={`target ${totalTarget}`} />
         <StatCard label="Slot dibuka" value={openSlots} hint={`dari ${slots.length} slot`} />
         <StatCard label="Menunggu dikirim" value={queue.length} hint={queue.length ? 'Tersimpan di perangkat' : 'Semua sudah tersinkron'} tone={queue.length ? 'warning' : 'neutral'} />
-      </div>
+      </MetricGrid>
 
       {tabs.length > 1 && <Tabs value={tab} onChange={setTab} items={tabs} />}
 
       {tab === 'checkin' && canCheckIn ? (
-        <div className="grid gap-6 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <Card className="lg:col-span-2">
-            <CardHeader title="Pos check-in" description="Ketik kode di ID card, atau gunakan pemindai barcode yang bekerja seperti keyboard." />
+            <CardHeader title="Pos check-in" description="Ketik kode di ID card, scan QR dengan kamera, atau pakai pemindai barcode USB." />
             <div className="px-5 pb-5">
               <form onSubmit={submitCheckIn} className="flex flex-col gap-2 sm:flex-row">
                 <input
@@ -360,10 +506,16 @@ export function DayOfClient(props: Props) {
                   autoComplete="off"
                   aria-label="Kode volunteer"
                 />
-                <Button type="submit" variant="primary" size="lg" loading={checking} className="h-12">
-                  Check-in
-                </Button>
+                <div className="flex gap-2">
+                  <Button type="submit" variant="primary" size="lg" loading={checking} className="h-12 flex-1 sm:flex-none">
+                    Check-in
+                  </Button>
+                  <Button size="lg" className="h-12" icon={<Camera className="h-4 w-4" />} onClick={() => setScanning(true)} aria-label="Scan QR dengan kamera">
+                    <span className="sm:hidden">Scan QR</span>
+                  </Button>
+                </div>
               </form>
+              <QrScannerModal open={scanning} onClose={() => setScanning(false)} onDetected={onScanned} />
 
               {result && (
                 <div
@@ -416,7 +568,22 @@ export function DayOfClient(props: Props) {
         </div>
       ) : slots.length === 0 ? (
         <Card>
-          <EmptyState icon={<Utensils className="h-5 w-5" />} title="Belum ada slot konsumsi" description="Slot konsumsi (sarapan, makan siang, dst.) dibuat oleh Event Manager untuk tiap hari acara." />
+          <EmptyState
+            icon={<Utensils className="h-5 w-5" />}
+            title="Belum ada slot konsumsi"
+            description={
+              props.canReopen
+                ? 'Buat slot untuk tiap pembagian (sarapan, makan siang, dst.) di setiap hari acara.'
+                : 'Slot konsumsi dibuat oleh Event Manager untuk tiap hari acara.'
+            }
+            action={
+              props.canReopen && (
+                <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setCreatingSlot(true)}>
+                  Tambah slot
+                </Button>
+              )
+            }
+          />
         </Card>
       ) : (
         <div className="space-y-4">
@@ -446,6 +613,16 @@ export function DayOfClient(props: Props) {
                 </button>
               );
             })}
+            {props.canReopen && (
+              <button
+                type="button"
+                onClick={() => setCreatingSlot(true)}
+                className="flex w-[140px] shrink-0 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border-strong text-[13px] font-medium text-text-muted hover:border-text-subtle hover:bg-surface hover:text-text"
+              >
+                <Plus className="h-4 w-4" />
+                Tambah slot
+              </button>
+            )}
           </div>
 
           {slot && (
@@ -519,6 +696,14 @@ export function DayOfClient(props: Props) {
           )}
         </div>
       )}
+      <SlotModal
+        open={creatingSlot}
+        onClose={() => setCreatingSlot(false)}
+        onCreated={onSlotCreated}
+        orgSlug={props.orgSlug}
+        eventId={props.eventId}
+        approvedCount={props.approvedCount}
+      />
     </div>
   );
 }

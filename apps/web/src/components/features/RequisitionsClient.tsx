@@ -12,7 +12,7 @@ import {
   Modal,
   PageHeader,
   SearchInput,
-  StatCard,
+  MetricGrid, StatCard,
   Tabs,
   Badge,
   apiRequest,
@@ -258,12 +258,12 @@ export function RequisitionsClient({ initialRequisitions, divisions, actor, orgS
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <MetricGrid>
         <StatCard label="Total pengajuan" value={stats.total} />
         <StatCard label="Menunggu persetujuan" value={stats.waiting} tone={stats.waiting > 0 ? 'warning' : 'neutral'} />
         <StatCard label="Sedang dikerjakan" value={stats.working} tone="info" />
         <StatCard label="Lewat tenggat" value={stats.overdue} tone={stats.overdue > 0 ? 'danger' : 'neutral'} />
-      </div>
+      </MetricGrid>
 
       {hasDivision && (
         <Tabs
@@ -524,7 +524,7 @@ export function RequisitionsClient({ initialRequisitions, divisions, actor, orgS
           </>
         }
       >
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Judul" required className="sm:col-span-2">
             {(id) => (
               <input

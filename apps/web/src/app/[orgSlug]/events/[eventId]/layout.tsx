@@ -11,7 +11,7 @@ interface EventLayoutProps {
 }
 
 export default async function EventLayout({ children, params }: EventLayoutProps) {
-  const { actor, org, events, user } = await loadShellContext(params.orgSlug, params.eventId);
+  const { actor, org, events, user, organizations } = await loadShellContext(params.orgSlug, params.eventId);
 
   const event = await prisma.event.findFirst({
     where: { id: params.eventId, organizationId: org.id, deletedAt: null },
@@ -21,7 +21,7 @@ export default async function EventLayout({ children, params }: EventLayoutProps
 
   return (
     <ToastProvider>
-      <AppShell orgSlug={org.slug} orgName={org.name} event={event} events={events} actor={actor} user={user}>
+      <AppShell orgSlug={org.slug} orgName={org.name} event={event} events={events} organizations={organizations} actor={actor} user={user}>
         {children}
       </AppShell>
     </ToastProvider>

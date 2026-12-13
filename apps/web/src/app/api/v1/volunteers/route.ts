@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     if (!body.fullName) {
-      return jsonError('VALIDATION_ERROR', 'Nama Lengkap relawan wajib diisi', 422);
+      return jsonError('VALIDATION_ERROR', 'Nama Lengkap volunteer wajib diisi', 422);
     }
 
     const created = await VolunteerService.createVolunteer(actor, eventId, {
@@ -35,8 +35,8 @@ export async function POST(req: NextRequest) {
     if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
     if (error.message === 'FORBIDDEN') {
-      return jsonError('FORBIDDEN', 'Hanya Kepala Divisi, Manajer Acara, atau Pemilik yang dapat menambah relawan', 403);
+      return jsonError('FORBIDDEN', 'Hanya Kepala Divisi, Manajer Acara, atau Pemilik yang dapat menambah volunteer', 403);
     }
-    return apiError(err, 'Gagal mendaftarkan relawan', 400);
+    return apiError(err, 'Gagal mendaftarkan volunteer', 400);
   }
 }

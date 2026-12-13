@@ -27,8 +27,8 @@ export async function POST(
     if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
     if (error.message === 'FORBIDDEN') {
-      return jsonError('FORBIDDEN', 'Hanya Kepala Divisi atau Event Manager yang dapat menyetujui relawan', 403);
+      return jsonError('FORBIDDEN', 'Hanya Kepala Divisi atau Event Manager yang dapat menyetujui volunteer', 403);
     }
-    return jsonError('UPDATE_FAILED', error.message || 'Gagal mengubah status relawan', 400);
+    return jsonError('UPDATE_FAILED', error.message || 'Gagal mengubah status volunteer', 400);
   }
 }

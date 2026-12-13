@@ -224,7 +224,7 @@ export function DivisionsClient({ initialDivisions, users, actor, orgSlug, event
           </>
         }
       >
-        <form id="division-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-[1fr_120px]" noValidate>
+        <form id="division-form" onSubmit={submit} className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_120px]" noValidate>
           <Field label="Nama divisi" required>
             {(id) => (
               <input
@@ -250,7 +250,7 @@ export function DivisionsClient({ initialDivisions, users, actor, orgSlug, event
               />
             )}
           </Field>
-          <Field label="Kepala divisi" className="sm:col-span-2" hint="Kepala divisi menyetujui kebutuhan yang masuk ke divisinya.">
+          <Field label="Kepala divisi" className="sm:col-span-2" hint="Dipilih dari anggota tim organisasi (tambahkan di Pengaturan › Tim). Kepala divisi menyetujui kebutuhan yang masuk ke divisinya.">
             {(id) => (
               <select
                 id={id}

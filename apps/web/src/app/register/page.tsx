@@ -4,31 +4,29 @@ import { redirect } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getSessionUserId } from '@/lib/auth/session';
 import { landingPathFor } from '@/lib/auth/landing';
-import { AuthLogo, RegisterForm } from '@/components/features/auth-form';
+import { AuthLayout } from '@/components/features/auth-layout';
+import { RegisterForm } from '@/components/features/auth-form';
 
 export const metadata: Metadata = { title: 'Daftar · EventOps' };
 
 export default async function RegisterPage() {
   const userId = getSessionUserId();
-  if (userId) {
-    redirect(await landingPathFor(userId));
-  }
+  if (userId) redirect(await landingPathFor(userId));
 
   return (
-    <main className="min-h-screen flex flex-col items-center px-4 py-10 sm:py-16">
-      <div className="w-full max-w-[400px]">
-        <AuthLogo />
-        <h1 className="mt-8 text-2xl font-semibold tracking-tight">Buat akun organisasi</h1>
-        <p className="mt-1 text-sm text-text-muted">
+    <AuthLayout
+      title="Buat akun"
+      subtitle="Setelah mendaftar, Anda bisa membuat organisasi EO atau bergabung dengan tim yang mengundang email Anda."
+      footer={
+        <>
           Sudah punya akun?{' '}
-          <Link href="/login" className="text-accent font-medium hover:underline">
+          <Link href="/login" className="font-medium text-accent hover:underline">
             Masuk
           </Link>
-        </p>
-        <div className="mt-6">
-          <RegisterForm />
-        </div>
-      </div>
-    </main>
+        </>
+      }
+    >
+      <RegisterForm />
+    </AuthLayout>
   );
 }

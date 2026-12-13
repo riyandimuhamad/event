@@ -1,6 +1,20 @@
 import { prisma, withOrgScope } from '@eventops/db';
 import { Actor, RbacGuard } from '@eventops/shared';
 import { AuditLogger } from '@/lib/audit/audit-logger';
+import { MembershipService } from './membership.service';
+
+/** Order lifecycle: DRAFT → CONFIRMED → DELIVERED → PAID; anything not yet paid can be cancelled. */
+export const ORDER_TRANSITIONS: Record<string, string[]> = {
+  DRAFT: ['CONFIRMED', 'CANCELLED'],
+  CONFIRMED: ['DELIVERED', 'CANCELLED'],
+  DELIVERED: ['PAID', 'CANCELLED'],
+  PAID: [],
+  CANCELLED: [],
+};
+
+function isEventManager(actor: Actor) {
+  return actor.orgRole === 'OWNER' || actor.orgRole === 'ADMIN' || actor.eventRole === 'EVENT_MANAGER';
+}
 
 export class VendorService {
   public static async getVendors(actor: Actor, eventId: string) {
@@ -34,6 +48,8 @@ export class VendorService {
       throw new Error('FORBIDDEN');
     }
 
+    // Partner accounts with this email get access to the organization right away.
+    await MembershipService.linkAccountByEmail(prisma, actor.organizationId, data.contactEmail);
     const created = await prisma.vendor.create({
       data: {
         organizationId: actor.organizationId,
@@ -41,7 +57,7 @@ export class VendorService {
         category: data.category.toUpperCase(),
         contactName: data.contactName,
         contactPhone: data.contactPhone,
-        contactEmail: data.contactEmail,
+        contactEmail: data.contactEmail?.trim().toLowerCase() || null,
       },
       include: {
         orders: true,
@@ -75,6 +91,7 @@ export class VendorService {
       throw new Error('FORBIDDEN');
     }
 
+    await this.assertVendorInOrg(actor, vendorId);
     const created = await prisma.vendorCrew.create({
       data: {
         eventId,
@@ -97,6 +114,76 @@ export class VendorService {
     });
 
     return created;
+  }
+
+  private static async assertVendorInOrg(actor: Actor, vendorId: string) {
+    const vendor = await prisma.vendor.findFirst({
+      where: { id: vendorId, organizationId: actor.organizationId, deletedAt: null },
+    });
+    if (!vendor) throw new Error('NOT_FOUND');
+    return vendor;
+  }
+
+  /** Records a purchase from a vendor for one division of the event (e.g. sound rental for Acara). */
+  public static async createVendorOrder(
+    actor: Actor,
+    eventId: string,
+    vendorId: string,
+    data: { description: string; amount: number; divisionId: string; dueAt?: string | null }
+  ) {
+    if (!isEventManager(actor)) throw new Error('FORBIDDEN');
+    const vendor = await this.assertVendorInOrg(actor, vendorId);
+    const division = await prisma.division.findFirst({
+      where: { id: data.divisionId, eventId, organizationId: actor.organizationId },
+    });
+    if (!division) throw new Error('Divisi tidak ditemukan di event ini');
+    if (!Number.isFinite(data.amount) || data.amount <= 0) throw new Error('Nilai pesanan harus lebih dari 0');
+
+    const created = await prisma.vendorOrder.create({
+      data: {
+        eventId,
+        vendorId,
+        divisionId: division.id,
+        description: data.description.trim(),
+        amount: BigInt(Math.round(data.amount)),
+        dueAt: data.dueAt ? new Date(data.dueAt) : null,
+        status: 'DRAFT',
+      },
+    });
+    await AuditLogger.log({
+      organizationId: actor.organizationId,
+      eventId,
+      actorId: actor.userId,
+      action: 'vendor_order.created',
+      entityType: 'VendorOrder',
+      entityId: created.id,
+      after: { vendor: vendor.name, description: created.description, amount: Number(created.amount), division: division.name },
+    });
+    return { ...created, amount: Number(created.amount) };
+  }
+
+  public static async updateVendorOrderStatus(actor: Actor, eventId: string, orderId: string, status: string) {
+    if (!isEventManager(actor)) throw new Error('FORBIDDEN');
+    const order = await prisma.vendorOrder.findFirst({
+      where: { id: orderId, eventId, vendor: { organizationId: actor.organizationId } },
+    });
+    if (!order) throw new Error('NOT_FOUND');
+    const allowed = ORDER_TRANSITIONS[order.status] || [];
+    if (!allowed.includes(status)) {
+      throw new Error(`Status pesanan tidak bisa diubah dari ${order.status} ke ${status}`);
+    }
+    const updated = await prisma.vendorOrder.update({ where: { id: order.id }, data: { status } });
+    await AuditLogger.log({
+      organizationId: actor.organizationId,
+      eventId,
+      actorId: actor.userId,
+      action: 'vendor_order.status_changed',
+      entityType: 'VendorOrder',
+      entityId: order.id,
+      before: { status: order.status },
+      after: { status, description: order.description },
+    });
+    return { ...updated, amount: Number(updated.amount) };
   }
 
   public static async deleteVendor(actor: Actor, vendorId: string) {

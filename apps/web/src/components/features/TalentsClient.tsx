@@ -198,7 +198,7 @@ export function TalentsClient({ initialTalents, actor, orgSlug, eventId }: Talen
             <EmptyState icon={<Mic2 className="w-5 h-5" />} title="Belum ada talent" description="Tambahkan pengisi acara beserta kontak manajemennya." />
           </Card>
         ) : (
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {talents.map((t) => (
               <Card key={t.id} className="flex flex-col p-5">
                 <div className="flex items-start justify-between gap-3">
@@ -333,7 +333,7 @@ export function TalentsClient({ initialTalents, actor, orgSlug, eventId }: Talen
           </>
         }
       >
-        <form id="talent-form" onSubmit={submitTalent} className="grid gap-4 sm:grid-cols-2" noValidate>
+        <form id="talent-form" onSubmit={submitTalent} className="grid grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
           <Field label="Nama talent" required>
             {(id) => (
               <input id={id} value={talentForm.name} onChange={(e) => setTalentForm({ ...talentForm, name: e.target.value })} className="input" autoFocus />
@@ -402,7 +402,7 @@ export function TalentsClient({ initialTalents, actor, orgSlug, eventId }: Talen
           </>
         }
       >
-        <form id="show-form" onSubmit={submitShow} className="grid gap-4 sm:grid-cols-2" noValidate>
+        <form id="show-form" onSubmit={submitShow} className="grid grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
           <Field label="Panggung" required className="sm:col-span-2">
             {(id) => (
               <input

@@ -12,7 +12,7 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: 'EventOps · Operasional Event Organizer',
   description:
-    'Kelola divisi, panitia, relawan, kebutuhan antar-divisi, vendor, talent, sponsor, hari H, dan pasca-event dalam satu aplikasi.',
+    'Kelola divisi, panitia, volunteer, kebutuhan antar-divisi, vendor, talent, sponsor, hari H, dan pasca-event dalam satu aplikasi.',
 };
 
 export const viewport: Viewport = {

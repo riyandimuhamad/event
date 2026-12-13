@@ -4,41 +4,35 @@
 
 @layer base {
   :root {
-    /* Neutral base with a single maroon accent (brand). */
-    --bg: 247 247 245;
+    /* Warm-neutral base (stone) with one brand accent. Values are RGB channels for Tailwind opacity. */
+    --bg: 250 250 249;
     --surface: 255 255 255;
-    --surface-muted: 244 244 242;
-    --surface-elevated: 255 255 255;
-    --border: 229 229 226;
-    --border-subtle: 238 238 235;
-    --text: 26 26 25;
-    --text-muted: 107 107 102;
-    --text-subtle: 156 156 150;
+    --surface-muted: 245 245 244;
+    --surface-sunken: 241 240 238;
+    --border: 228 227 224;
+    --border-strong: 214 211 208;
+    --border-subtle: 239 238 236;
+    --text: 28 25 23;
+    --text-muted: 104 99 94;
+    --text-subtle: 148 143 138;
 
-    --accent: 122 42 46;
-    --accent-hover: 99 33 31;
-    --accent-subtle: 247 238 238;
-    --accent-contrast: 255 255 255;
+    --accent: 128 36 42;
+    --accent-hover: 106 28 34;
+    --accent-subtle: 249 240 240;
+    --accent-on-dark: 232 150 150;
 
-    --success: 31 122 69;
-    --success-subtle: 235 246 239;
-    --warning: 161 92 7;
-    --warning-subtle: 253 244 230;
-    --danger: 180 35 35;
-    --danger-subtle: 252 238 238;
-    --info: 47 92 158;
-    --info-subtle: 236 242 251;
+    --success: 21 115 71;
+    --success-subtle: 236 247 240;
+    --warning: 161 98 7;
+    --warning-subtle: 254 246 231;
+    --danger: 185 28 28;
+    --danger-subtle: 254 240 240;
+    --info: 29 78 160;
+    --info-subtle: 238 243 252;
 
-    /* Legacy tokens kept so older class names resolve to the neutral system. */
-    --maroon-frame: 122 42 46;
-    --maroon-brand: 122 42 46;
-    --maroon-night: 26 26 25;
-    --maroon-card: 255 255 255;
-    --maroon-cream: 244 244 242;
-    --maroon-glow: 122 42 46;
-
-    --card-shadow: 0 1px 2px 0 rgba(20, 20, 18, 0.04);
-    --card-shadow-hover: 0 1px 2px 0 rgba(20, 20, 18, 0.06);
+    --shadow-xs: 0 1px 2px 0 rgb(28 25 23 / 0.04);
+    --shadow-sm: 0 1px 2px 0 rgb(28 25 23 / 0.05), 0 1px 3px 0 rgb(28 25 23 / 0.04);
+    --shadow-lg: 0 12px 32px -8px rgb(28 25 23 / 0.18), 0 2px 6px -2px rgb(28 25 23 / 0.08);
   }
 
   html {
@@ -48,7 +42,7 @@
   body {
     background-color: rgb(var(--bg));
     color: rgb(var(--text));
-    font-feature-settings: 'cv11', 'ss01';
+    font-feature-settings: 'cv11', 'ss01', 'ss03';
     -webkit-font-smoothing: antialiased;
     min-height: 100vh;
   }
@@ -63,15 +57,23 @@
   textarea:focus-visible {
     outline: none;
   }
+
+  /* Numbers line up in tables and metrics. */
+  td,
+  th,
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 @layer components {
   .card {
-    @apply bg-surface border border-border rounded-xl;
+    @apply rounded-[10px] border border-border bg-surface;
+    box-shadow: var(--shadow-xs);
   }
 
   .input {
-    @apply w-full h-10 rounded-lg border border-border bg-surface px-3 text-sm text-text placeholder:text-text-subtle transition-colors focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:bg-surface-muted disabled:text-text-muted;
+    @apply h-9 w-full rounded-md border border-border-strong/80 bg-surface px-3 text-sm text-text transition-[border-color,box-shadow] placeholder:text-text-subtle hover:border-border-strong focus:border-accent focus:ring-[3px] focus:ring-accent/12 disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted aria-[invalid=true]:border-danger;
   }
 
   textarea.input {
@@ -79,72 +81,89 @@
   }
 
   select.input {
-    @apply pr-8 appearance-none bg-no-repeat;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236B6B66' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    background-position: right 0.6rem center;
+    @apply appearance-none bg-no-repeat pr-8;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2368635E' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E");
+    background-position: right 0.55rem center;
   }
 
   .label {
-    @apply block text-[13px] font-medium text-text mb-1.5;
+    @apply mb-1.5 block text-[13px] font-medium text-text;
   }
 
   .table-base {
-    @apply w-full text-sm text-left;
+    @apply w-full text-left text-[13px];
   }
   .table-base thead th {
-    @apply sticky top-0 z-10 bg-surface-muted px-4 py-2.5 text-xs font-medium text-text-muted border-b border-border whitespace-nowrap;
+    @apply sticky top-0 z-10 whitespace-nowrap border-b border-border bg-surface-muted px-4 py-2 text-[12px] font-medium text-text-muted;
   }
   .table-base tbody td {
-    @apply px-4 py-3 border-b border-border-subtle align-middle;
+    @apply border-b border-border-subtle px-4 py-2.5 align-middle text-text;
   }
   .table-base tbody tr:last-child td {
     @apply border-b-0;
   }
   .table-base tbody tr {
-    @apply transition-colors hover:bg-surface-muted/60;
+    @apply transition-colors hover:bg-surface-muted/50;
+  }
+
+  .kbd {
+    @apply rounded border border-border bg-surface-muted px-1.5 py-0.5 font-mono text-[11px] text-text-muted;
   }
 }
 
-/* Legacy helpers used by older components */
-.premium-card {
-  background: rgb(var(--surface));
-  border: 1px solid rgb(var(--border));
-  border-radius: 0.75rem;
-}
-
-.glass-panel {
-  background: rgb(var(--surface));
-  border: 1px solid rgb(var(--border));
-}
-
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
-}
-
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgb(var(--text-muted) / 0.25);
+  background: rgb(var(--text) / 0.15);
+  border: 3px solid transparent;
+  background-clip: padding-box;
   border-radius: 999px;
 }
 
 .animate-fade-in {
-  animation: fadeIn 0.15s ease-out forwards;
+  animation: fadeIn 0.14s ease-out both;
+}
+.animate-pop-in {
+  animation: popIn 0.16s cubic-bezier(0.2, 0.9, 0.3, 1) both;
 }
 
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: translateY(2px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+  }
+}
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.skeleton {
+  @apply rounded-md bg-surface-sunken;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
   }
 }
 

@@ -16,7 +16,7 @@ import {
 import { prisma } from '@eventops/db';
 import { getCurrentActor } from '@/lib/auth/session';
 import { EventService } from '@/server/services/event.service';
-import { Badge, Card, CardHeader, PageHeader, Progress, StatCard, EmptyState } from '@/components/ui/kit';
+import { Badge, Card, CardHeader, PageHeader, Progress, MetricGrid, StatCard, EmptyState } from '@/components/ui/kit';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { formatDate } from '@/lib/format';
 import { VolunteerHome } from '@/components/features/VolunteerHome';
@@ -112,7 +112,7 @@ export default async function OverviewPage({ params }: OverviewPageProps) {
                 />
                 <p className={`mt-2 text-[13px] ${state === 'current' ? 'font-medium text-text' : 'text-text-muted'}`}>
                   {p.label}
-                  {state === 'current' && <span className="ml-1.5 text-xs text-accent">· sekarang</span>}
+                  {state === 'current' && <span className="ml-1.5 hidden text-xs text-accent sm:inline">· sekarang</span>}
                 </p>
               </li>
             );
@@ -145,7 +145,7 @@ export default async function OverviewPage({ params }: OverviewPageProps) {
         </Card>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      <MetricGrid>
         <StatCard
           label="Volunteer"
           value={metrics.totalVolunteers}
@@ -156,7 +156,6 @@ export default async function OverviewPage({ params }: OverviewPageProps) {
           label="Sudah check-in"
           value={`${metrics.checkedInVolunteers}`}
           hint={`${metrics.attendancePercentage}% dari volunteer`}
-          icon={<UserCheck className="w-4 h-4" />}
         />
         <StatCard
           label="Kebutuhan terbuka"
@@ -169,17 +168,15 @@ export default async function OverviewPage({ params }: OverviewPageProps) {
           label="Porsi terlayani"
           value={`${metrics.totalMealsServed.toLocaleString('id-ID')}`}
           hint={`dari ${metrics.totalMealsTarget.toLocaleString('id-ID')} (${metrics.mealPercentage}%)`}
-          icon={<UtensilsCrossed className="w-4 h-4" />}
         />
         <StatCard
           label="Fee dibayar"
-          value={`${metrics.paidFeesCount}/${metrics.totalFeesCount}`}
-          hint={`${metrics.feePercentage}% selesai`}
-          icon={<Wallet className="w-4 h-4" />}
+          value={metrics.totalFeesCount > 0 ? `${metrics.paidFeesCount}/${metrics.totalFeesCount}` : '—'}
+          hint={metrics.totalFeesCount > 0 ? `${metrics.feePercentage}% selesai` : 'Dibuat di Pasca-event'}
         />
-      </div>
+      </MetricGrid>
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <Card>
             <CardHeader

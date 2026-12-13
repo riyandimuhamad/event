@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Package, Plus, Search, Shirt, PackageCheck, AlertTriangle, Pencil, Check } from 'lucide-react';
-import { Badge, Button, Card, CardHeader, EmptyState, Field, Modal, PageHeader, Progress, StatCard, Tabs, apiRequest, cn, formatDate } from '@/components/ui/kit';
+import { Badge, Button, Card, CardHeader, EmptyState, Field, Modal, PageHeader, Progress, MetricGrid, StatCard, Tabs, apiRequest, cn, formatDate } from '@/components/ui/kit';
 import { useToast } from '@/components/ui/Toast';
 
 interface Item {
@@ -177,12 +177,12 @@ export function PreEventClient({ orgSlug, eventId, canWrite, items, shirtDemand,
         }
       />
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatCard label="Jenis barang" value={items.length} icon={<Package className="h-4 w-4" />} />
+      <MetricGrid>
+        <StatCard label="Jenis barang" value={items.length} />
         <StatCard label="Total stok" value={totals.stock} />
         <StatCard label="Sudah diambil" value={totals.out} hint={totals.stock ? `${Math.round((totals.out / totals.stock) * 100)}% dari stok` : undefined} tone="success" />
         <StatCard label="Stok menipis" value={totals.low} hint="Sisa di bawah 10%" tone={totals.low ? 'warning' : 'neutral'} />
-      </div>
+      </MetricGrid>
 
       <Tabs
         value={tab}
@@ -194,7 +194,7 @@ export function PreEventClient({ orgSlug, eventId, canWrite, items, shirtDemand,
       />
 
       {tab === 'stock' ? (
-        <div className="grid gap-6 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <Card className="lg:col-span-2 overflow-hidden p-0">
             {items.length === 0 ? (
               <EmptyState
@@ -284,7 +284,7 @@ export function PreEventClient({ orgSlug, eventId, canWrite, items, shirtDemand,
           </Card>
         </div>
       ) : (
-        <div className="grid gap-6 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <Card className="lg:col-span-2">
             <CardHeader title="Cari volunteer" description="Masukkan kode volunteer dari ID card, misal VOL-0001." />
             <div className="px-5 pb-5">

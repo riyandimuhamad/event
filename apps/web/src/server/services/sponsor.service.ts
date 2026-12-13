@@ -1,6 +1,7 @@
 import { prisma, withOrgScope } from '@eventops/db';
 import { Actor, RbacGuard } from '@eventops/shared';
 import { AuditLogger } from '@/lib/audit/audit-logger';
+import { MembershipService } from './membership.service';
 
 export class SponsorService {
   public static async getSponsors(actor: Actor, eventId: string) {
@@ -37,6 +38,8 @@ export class SponsorService {
     const packageValue = BigInt(data.packageValue || 0);
     const amountPaid = BigInt(data.amountPaid || 0);
 
+    // Partner accounts with this email get access to the organization right away.
+    const linkedUserId = await MembershipService.linkAccountByEmail(prisma, actor.organizationId, data.repEmail);
     const created = await prisma.sponsor.create({
       data: {
         eventId,
@@ -46,7 +49,8 @@ export class SponsorService {
         amountPaid,
         paymentStatus: data.paymentStatus || (amountPaid >= packageValue ? 'PAID' : amountPaid > 0 ? 'PARTIAL' : 'UNPAID'),
         repName: data.repName,
-        repEmail: data.repEmail,
+        repEmail: data.repEmail?.trim().toLowerCase() || null,
+        repUserId: linkedUserId,
       },
       include: {
         deliverables: true,

@@ -590,12 +590,11 @@ Partisi bulanan disiapkan untuk jangka panjang.
 
 ## 16. Seed Data Pengembangan
 
-Seed untuk lokal berisi:
-- 1 organisasi, 1 event, 6 divisi (Acara, Logistik, Konsumsi, Sponsorship, Humas, Keuangan)
-- 3 Head divisi, 20 committee, 150 volunteer (acak, dengan data palsu, tanpa data nyata)
-- 4 vendor, 10 crew, 2 talent, 3 sponsor
-- 10 kebutuhan dengan berbagai status
-- 3 slot konsumsi per hari untuk 2 hari
-- 1 akun per peran untuk pengujian RBAC
+Seed lokal hanya berisi akun pengguna (satu per peran) tanpa organisasi, event, atau data operasional,
+sehingga setiap alur (onboarding EO, pembuatan event, penautan akun lewat email) diuji dari keadaan kosong.
+Daftar akun dan langkah menyiapkan EO ada di `docs/AKUN.md`.
+
+Test integrasi (`apps/web/src/server/services/services.test.ts`) membangun organisasi, event, dan
+orangnya sendiri di `beforeAll` lalu menghapusnya di `afterAll`, jadi tidak bergantung pada seed.
 
 Seed tidak boleh berisi data personal nyata dari siapa pun.

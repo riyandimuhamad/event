@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { getSessionUserId } from '@/lib/auth/session';
 import { landingPathFor } from '@/lib/auth/landing';
+import { Logo } from '@/components/ui/logo';
 
 const MODULES = [
   {
@@ -20,18 +21,18 @@ const MODULES = [
   },
   {
     icon: Users,
-    title: 'Panitia & relawan',
+    title: 'Panitia & volunteer',
     body: 'Pendaftaran, seleksi, penempatan divisi, dan shift. Impor dari Google Form lewat CSV.',
   },
   {
     icon: QrCode,
     title: 'Check-in hari H',
-    body: 'Scan kode ID card atau ketik kode relawan. Check-in ganda ditolak otomatis dengan jam check-in pertama.',
+    body: 'Scan kode ID card atau ketik kode volunteer. Check-in ganda ditolak otomatis dengan jam check-in pertama.',
   },
   {
     icon: UtensilsCrossed,
     title: 'Distribusi konsumsi',
-    body: 'Jatah makan per slot hanya untuk relawan yang sudah hadir. Satu orang, satu porsi per slot.',
+    body: 'Jatah makan per slot hanya untuk volunteer yang sudah hadir. Satu orang, satu porsi per slot.',
   },
   {
     icon: Truck,
@@ -41,12 +42,12 @@ const MODULES = [
   {
     icon: Wallet,
     title: 'Fee & sertifikat',
-    body: 'Pencairan honor dengan bukti transfer dan nomor sertifikat unik untuk setiap panitia dan relawan.',
+    body: 'Pencairan honor dengan bukti transfer dan nomor sertifikat unik untuk setiap panitia dan volunteer.',
   },
 ];
 
 const PHASES = [
-  { label: 'Pra-event', items: ['Struktur divisi', 'Rekrutmen relawan', 'Stok kaos & ID card', 'Pengadaan ke vendor'] },
+  { label: 'Pra-event', items: ['Struktur divisi', 'Rekrutmen volunteer', 'Stok kaos & ID card', 'Pengadaan ke vendor'] },
   { label: 'Hari H', items: ['Check-in per shift', 'Distribusi makan', 'Rundown talent', 'Mode offline'] },
   { label: 'Pasca-event', items: ['Pencairan fee', 'Sertifikat', 'Riwayat audit', 'Laporan kehadiran'] },
 ];
@@ -59,11 +60,8 @@ export default async function HomePage() {
     <div className="min-h-screen bg-surface">
       <header className="border-b border-border">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <Link href="/" className="inline-flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-white text-[13px] font-bold">
-              EO
-            </span>
-            <span className="text-[15px] font-semibold tracking-tight">EventOps</span>
+          <Link href="/" aria-label="EventOps">
+            <Logo />
           </Link>
           <nav className="flex items-center gap-2">
             {dashboardHref ? (
@@ -98,23 +96,23 @@ export default async function HomePage() {
               Operasional event dari persiapan sampai laporan akhir.
             </h1>
             <p className="mt-5 text-base sm:text-lg text-text-muted leading-relaxed">
-              EventOps menyatukan divisi, panitia, relawan, vendor, talent, dan sponsor. Tim tahu siapa mengerjakan apa,
+              EventOps menyatukan divisi, panitia, volunteer, vendor, talent, dan sponsor. Tim tahu siapa mengerjakan apa,
               dan Anda melihat kesiapan event tanpa menunggu rekap di grup chat.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link
-                href={dashboardHref || '/login'}
+                href={dashboardHref || '/register'}
                 className="inline-flex h-11 items-center gap-2 rounded-lg bg-accent px-5 text-[15px] font-medium text-white hover:bg-accent-hover"
               >
-                {dashboardHref ? 'Buka dashboard' : 'Coba dengan akun demo'}
+                {dashboardHref ? 'Buka dashboard' : 'Mulai sekarang'}
                 <ArrowRight className="w-4 h-4" />
               </Link>
               {!dashboardHref && (
                 <Link
-                  href="/register"
+                  href="/login"
                   className="inline-flex h-11 items-center rounded-lg border border-border px-5 text-[15px] font-medium text-text hover:bg-surface-muted"
                 >
-                  Daftarkan organisasi
+                  Masuk
                 </Link>
               )}
             </div>

@@ -1,7 +1,12 @@
 import { NextResponse } from 'next/server';
 
+/** Rupiah amounts and file sizes are BigInt in Prisma; JSON has no BigInt, so send them as numbers. */
+function bigintReplacer(_key: string, value: unknown) {
+  return typeof value === 'bigint' ? Number(value) : value;
+}
+
 export function jsonSuccess<T>(data: T, status = 200) {
-  return NextResponse.json(
+  const body = JSON.stringify(
     {
       data,
       error: null,
@@ -10,8 +15,9 @@ export function jsonSuccess<T>(data: T, status = 200) {
         timestamp: new Date().toISOString(),
       },
     },
-    { status }
+    bigintReplacer
   );
+  return new NextResponse(body, { status, headers: { 'content-type': 'application/json' } });
 }
 
 export function jsonError(

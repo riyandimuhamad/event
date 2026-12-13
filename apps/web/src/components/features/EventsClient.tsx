@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { CalendarDays, MapPin, Plus, Pencil, CalendarRange, ArrowRight } from 'lucide-react';
+import { CalendarDays, MapPin, Plus, Pencil, CalendarRange, ArrowRight, Check } from 'lucide-react';
 import { Actor } from '@eventops/shared';
 import {
   Button,
@@ -16,6 +16,8 @@ import {
   Badge,
   apiRequest,
   formatDate,
+  buttonClass,
+  cn,
 } from '@/components/ui/kit';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useToast } from '@/components/ui/Toast';
@@ -43,6 +45,7 @@ interface EventsClientProps {
   actor: Actor;
   orgSlug: string;
   orgName: string;
+  teamCount?: number;
 }
 
 const PHASE_LABEL: Record<string, string> = {
@@ -83,7 +86,83 @@ function toLocalInput(iso: string) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function EventsClient({ initialEvents, actor, orgSlug, orgName }: EventsClientProps) {
+function GettingStarted({ orgSlug, teamCount, onCreate }: { orgSlug: string; teamCount: number; onCreate: () => void }) {
+  const steps = [
+    {
+      title: 'Buat organisasi',
+      body: 'Ruang kerja EO Anda sudah siap.',
+      done: true,
+    },
+    {
+      title: 'Buat event pertama',
+      body: 'Nama, tanggal, lokasi, dan perkiraan jumlah pengunjung.',
+      done: false,
+      action: (
+        <Button size="sm" variant="primary" icon={<Plus className="w-3.5 h-3.5" />} onClick={onCreate}>
+          Buat event
+        </Button>
+      ),
+    },
+    {
+      title: 'Undang tim inti',
+      body: 'Tambahkan Admin dan calon kepala divisi di Pengaturan, lalu tunjuk mereka sebagai kepala divisi.',
+      done: teamCount > 1,
+      action: (
+        <Link href={`/${orgSlug}/settings?tab=team`} className={buttonClass('secondary', 'sm')}>
+          Kelola tim
+        </Link>
+      ),
+    },
+    {
+      title: 'Susun divisi dan shift',
+      body: 'Divisi menentukan siapa melihat apa. Shift dipakai untuk check-in volunteer.',
+      done: false,
+    },
+    {
+      title: 'Rekrut volunteer',
+      body: 'Tambah satu per satu atau impor CSV, lalu setujui pendaftar.',
+      done: false,
+    },
+  ];
+  const doneCount = steps.filter((s) => s.done).length;
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex flex-col gap-1 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-[14px] font-semibold text-text">Mulai menyiapkan EO Anda</h2>
+          <p className="text-[13px] text-text-muted">Lima langkah sampai tim siap bekerja di event pertama.</p>
+        </div>
+        <span className="text-[12px] font-medium text-text-muted num">
+          {doneCount} dari {steps.length} selesai
+        </span>
+      </div>
+      <ol>
+        {steps.map((step, i) => (
+          <li key={step.title} className="flex items-start gap-4 border-b border-border-subtle px-5 py-4 last:border-b-0">
+            <span
+              className={cn(
+                'mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border text-[12px] font-semibold num',
+                step.done ? 'border-success bg-success text-white' : 'border-border-strong text-text-muted'
+              )}
+            >
+              {step.done ? <Check className="h-3.5 w-3.5" /> : i + 1}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className={cn('text-[13.5px] font-medium', step.done ? 'text-text-muted line-through decoration-border-strong' : 'text-text')}>
+                {step.title}
+              </p>
+              <p className="mt-0.5 text-[13px] text-text-muted">{step.body}</p>
+            </div>
+            {!step.done && step.action && <div className="flex-shrink-0">{step.action}</div>}
+          </li>
+        ))}
+      </ol>
+    </Card>
+  );
+}
+
+export function EventsClient({ initialEvents, actor, orgSlug, orgName, teamCount = 1 }: EventsClientProps) {
   const router = useRouter();
   const params = useSearchParams();
   const toast = useToast();
@@ -188,7 +267,8 @@ export function EventsClient({ initialEvents, actor, orgSlug, orgName }: EventsC
         title="Event"
         description={`Semua event milik ${orgName}.`}
         actions={
-          canManage && (
+          canManage &&
+          initialEvents.length > 0 && (
             <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={openCreate}>
               Buat event
             </Button>
@@ -197,30 +277,23 @@ export function EventsClient({ initialEvents, actor, orgSlug, orgName }: EventsC
       />
 
       {initialEvents.length === 0 ? (
-        <Card>
-          <EmptyState
-            icon={<CalendarRange className="w-5 h-5" />}
-            title="Belum ada event"
-            description={
-              canManage
-                ? 'Buat event pertama Anda. Setelah itu susun divisi, undang panitia, dan buka pendaftaran volunteer.'
-                : 'Anda belum ditambahkan ke event mana pun. Hubungi pengelola EO Anda.'
-            }
-            action={
-              canManage && (
-                <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={openCreate}>
-                  Buat event pertama
-                </Button>
-              )
-            }
-          />
-        </Card>
+        canManage ? (
+          <GettingStarted orgSlug={orgSlug} teamCount={teamCount} onCreate={openCreate} />
+        ) : (
+          <Card>
+            <EmptyState
+              icon={<CalendarRange className="w-5 h-5" />}
+              title="Belum ada event"
+              description="Anda belum ditambahkan ke event mana pun. Minta pengelola EO menambahkan email Anda ke tim event."
+            />
+          </Card>
+        )
       ) : (
         <>
           {initialEvents.length > 3 && (
             <SearchInput value={search} onChange={setSearch} placeholder="Cari nama event atau lokasi" className="max-w-sm" />
           )}
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {filtered.map((ev) => (
               <Card key={ev.id} className="flex flex-col p-5">
                 <div className="flex items-center gap-2">
@@ -302,7 +375,7 @@ export function EventsClient({ initialEvents, actor, orgSlug, orgName }: EventsC
           </>
         }
       >
-        <form id="event-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
+        <form id="event-form" onSubmit={submit} className="grid grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
           <Field label="Nama event" required className="sm:col-span-2">
             {(id) => (
               <input id={id} value={form.name} onChange={set('name')} className="input" placeholder="Festival Musik 2027" autoFocus />

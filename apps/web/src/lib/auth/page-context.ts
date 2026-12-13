@@ -17,13 +17,18 @@ export async function loadShellContext(orgSlug: string, eventId?: string) {
     notFound();
   }
 
-  const [org, user, events] = await Promise.all([
+  const [org, user, events, memberships] = await Promise.all([
     prisma.organization.findUniqueOrThrow({ where: { id: actor.organizationId } }),
     prisma.user.findUniqueOrThrow({ where: { id: actor.userId } }),
     prisma.event.findMany({
       where: { organizationId: actor.organizationId, deletedAt: null },
       select: { id: true, name: true },
       orderBy: { startsAt: 'desc' },
+    }),
+    prisma.organizationMember.findMany({
+      where: { userId: actor.userId },
+      include: { organization: { select: { slug: true, name: true } } },
+      orderBy: { joinedAt: 'asc' },
     }),
   ]);
 
@@ -32,5 +37,6 @@ export async function loadShellContext(orgSlug: string, eventId?: string) {
     org,
     events,
     user: { name: user.fullName, email: user.email, roleLabel: roleLabel(actor) },
+    organizations: memberships.map((m) => ({ slug: m.organization.slug, name: m.organization.name })),
   };
 }

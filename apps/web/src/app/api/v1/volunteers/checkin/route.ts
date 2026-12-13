@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
     if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error & { code?: string };
     if (error.message === 'NOT_FOUND') {
-      return jsonError('NOT_FOUND', 'Data relawan tidak ditemukan', 404);
+      return jsonError('NOT_FOUND', 'Data volunteer tidak ditemukan', 404);
     }
     if (error.message === 'FORBIDDEN') {
       return jsonError('FORBIDDEN', 'Hanya panitia yang berwenang mencatat check-in', 403);

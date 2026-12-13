@@ -17,21 +17,21 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     if (!body.volunteers || !Array.isArray(body.volunteers) || body.volunteers.length === 0) {
-      return jsonError('VALIDATION_ERROR', 'Daftar relawan wajib diisi (array non-kosong)', 422);
+      return jsonError('VALIDATION_ERROR', 'Daftar volunteer wajib diisi (array non-kosong)', 422);
     }
 
     const createdList = await VolunteerService.bulkImportVolunteers(actor, eventId, body.volunteers);
 
     return jsonSuccess({
-      message: `Berhasil mengimpor ${createdList.length} data relawan`,
+      message: `Berhasil mengimpor ${createdList.length} data volunteer`,
       volunteers: createdList,
     }, 201);
   } catch (err: unknown) {
     if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
     if (error.message === 'FORBIDDEN') {
-      return jsonError('FORBIDDEN', 'Hanya Manajer Acara atau Pemilik yang dapat mengimpor data relawan', 403);
+      return jsonError('FORBIDDEN', 'Hanya Manajer Acara atau Pemilik yang dapat mengimpor data volunteer', 403);
     }
-    return apiError(err, 'Gagal mengimpor data relawan', 400);
+    return apiError(err, 'Gagal mengimpor data volunteer', 400);
   }
 }

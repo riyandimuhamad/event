@@ -1,6 +1,7 @@
 import { prisma, withOrgScope } from '@eventops/db';
 import { Actor, RbacGuard } from '@eventops/shared';
 import { AuditLogger } from '@/lib/audit/audit-logger';
+import { MembershipService } from './membership.service';
 
 export class TalentService {
   public static async getTalents(actor: Actor, eventId: string) {
@@ -34,6 +35,8 @@ export class TalentService {
       throw new Error('FORBIDDEN');
     }
 
+    // Partner accounts with this email get access to the organization right away.
+    await MembershipService.linkAccountByEmail(prisma, actor.organizationId, data.managementEmail);
     const created = await prisma.talent.create({
       data: {
         eventId,
@@ -41,7 +44,7 @@ export class TalentService {
         category: data.category,
         managementName: data.managementName,
         managementContact: data.managementContact,
-        managementEmail: data.managementEmail,
+        managementEmail: data.managementEmail?.trim().toLowerCase() || null,
         riderNotes: data.riderNotes,
         fee: data.fee ? BigInt(data.fee) : null,
         contractStatus: 'SIGNED',

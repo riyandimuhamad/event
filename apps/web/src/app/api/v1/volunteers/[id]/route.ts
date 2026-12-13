@@ -15,14 +15,14 @@ export async function DELETE(
     const actor = await getCurrentActor(orgSlug, eventId || undefined);
     const deleted = await VolunteerService.deleteVolunteer(actor, params.id);
 
-    return jsonSuccess({ message: 'Relawan berhasil dihapus', volunteer: deleted });
+    return jsonSuccess({ message: 'Volunteer berhasil dihapus', volunteer: deleted });
   } catch (err: unknown) {
     if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
     if (error.message === 'FORBIDDEN') {
-      return jsonError('FORBIDDEN', 'Hanya Manajer Acara atau Pemilik yang dapat menghapus relawan', 403);
+      return jsonError('FORBIDDEN', 'Hanya Manajer Acara atau Pemilik yang dapat menghapus volunteer', 403);
     }
-    return apiError(err, 'Gagal menghapus relawan', 400);
+    return apiError(err, 'Gagal menghapus volunteer', 400);
   }
 }
 

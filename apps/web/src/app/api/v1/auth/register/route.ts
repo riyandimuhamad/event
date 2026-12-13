@@ -3,27 +3,21 @@ import { z } from 'zod';
 import { prisma, hashPassword } from '@eventops/db';
 import { jsonError, jsonSuccess } from '@/lib/api-response';
 import { SESSION_COOKIE, createSessionToken, sessionCookieOptions } from '@/lib/auth/session';
-import { AuditLogger } from '@/lib/audit/audit-logger';
+import { landingPathFor } from '@/lib/auth/landing';
+import { MembershipService } from '@/server/services/membership.service';
+import { clientIp, rateLimit } from '@/lib/security/rate-limit';
 
 const RegisterSchema = z.object({
-  fullName: z.string().trim().min(2, 'Nama minimal 2 karakter'),
-  organizationName: z.string().trim().min(3, 'Nama organisasi minimal 3 karakter'),
+  fullName: z.string().trim().min(2, 'Nama minimal 2 karakter').max(120),
   email: z.string().trim().toLowerCase().email('Format email tidak valid'),
-  password: z.string().min(8, 'Password minimal 8 karakter'),
+  password: z.string().min(8, 'Kata sandi minimal 8 karakter').max(200),
 });
 
-function slugify(input: string) {
-  return (
-    input
-      .toLowerCase()
-      .normalize('NFKD')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 48) || 'eo'
-  );
-}
-
+/** Creates an account only. Organizations are created afterwards in onboarding, or joined by invitation. */
 export async function POST(req: NextRequest) {
+  const limit = rateLimit(`register:${clientIp(req.headers)}`, 10, 60 * 60 * 1000);
+  if (!limit.allowed) return jsonError('TOO_MANY_ATTEMPTS', 'Terlalu banyak pendaftaran. Coba lagi nanti.', 429);
+
   let raw: unknown;
   try {
     raw = await req.json();
@@ -36,41 +30,20 @@ export async function POST(req: NextRequest) {
     const first = parsed.error.issues[0];
     return jsonError('VALIDATION_ERROR', first.message, 422, { field: String(first.path[0] ?? '') });
   }
-  const { fullName, organizationName, email, password } = parsed.data;
+  const { fullName, email, password } = parsed.data;
 
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
     return jsonError('EMAIL_TAKEN', 'Email sudah terdaftar. Silakan masuk.', 409, { field: 'email' });
   }
 
-  const base = slugify(organizationName);
-  let slug = base;
-  for (let i = 2; await prisma.organization.findUnique({ where: { slug } }); i++) {
-    slug = `${base}-${i}`;
-  }
-
-  const { user, org } = await prisma.$transaction(async (tx) => {
-    const user = await tx.user.create({
-      data: { email, fullName, passwordHash: hashPassword(password), lastLoginAt: new Date() },
-    });
-    const org = await tx.organization.create({ data: { name: organizationName, slug } });
-    await tx.organizationMember.create({
-      data: { organizationId: org.id, userId: user.id, role: 'OWNER' },
-    });
-    return { user, org };
+  const user = await prisma.user.create({
+    data: { email, fullName, passwordHash: hashPassword(password), lastLoginAt: new Date() },
   });
-
-  await AuditLogger.log({
-    organizationId: org.id,
-    actorId: user.id,
-    action: 'organization.created',
-    entityType: 'Organization',
-    entityId: org.id,
-    after: { name: org.name, slug: org.slug },
-  }).catch(() => undefined);
+  await MembershipService.claimPendingLinks(user.id, user.email);
 
   const { token, maxAge } = createSessionToken(user.id);
-  const res = jsonSuccess({ redirectTo: `/${org.slug}/events` }, 201);
+  const res = jsonSuccess({ redirectTo: await landingPathFor(user.id) }, 201);
   res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(maxAge));
   return res;
 }

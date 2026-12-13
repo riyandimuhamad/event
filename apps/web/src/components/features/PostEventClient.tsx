@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Award, Banknote, FileText, Printer, Sparkles, Upload, CheckCircle2 } from 'lucide-react';
-import { Badge, Button, Card, EmptyState, Field, Modal, PageHeader, SearchInput, Segmented, StatCard, Tabs, apiRequest, cn, formatDate, formatRupiah } from '@/components/ui/kit';
+import { Badge, Button, Card, EmptyState, Field, Modal, PageHeader, SearchInput, Segmented, MetricGrid, StatCard, Tabs, apiRequest, cn, formatDate, formatRupiah } from '@/components/ui/kit';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useToast } from '@/components/ui/Toast';
 
@@ -205,8 +205,9 @@ h1 { font-size: 34pt; font-weight: normal; margin: 6mm 0 2mm; color: #7a2a2e; }
         title="Pasca-event"
         description="Pencairan fee dan sertifikat untuk volunteer yang hadir."
         actions={
-          canManage && (
-            <Button variant="primary" icon={<Sparkles className="h-4 w-4" />} onClick={() => { setGenError(null); setGenOpen(true); }}>
+          canManage &&
+          benefits.length > 0 && (
+            <Button icon={<Sparkles className="h-4 w-4" />} onClick={() => { setGenError(null); setGenOpen(true); }}>
               Buat daftar benefit
             </Button>
           )
@@ -220,12 +221,12 @@ h1 { font-size: 34pt; font-weight: normal; margin: 6mm 0 2mm; color: #7a2a2e; }
         </div>
       )}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatCard label="Total fee" value={formatRupiah(totals.total)} hint={`${fees.length} penerima`} icon={<Banknote className="h-4 w-4" />} />
+      <MetricGrid>
+        <StatCard label="Total fee" value={formatRupiah(totals.total)} hint={`${fees.length} penerima`} />
         <StatCard label="Sudah dibayar" value={formatRupiah(totals.paid)} hint={`${totals.paidCount} fee lunas`} tone="success" />
         <StatCard label="Dalam proses" value={totals.processing} hint="Menunggu bukti transfer" tone={totals.processing ? 'info' : 'neutral'} />
-        <StatCard label="Sertifikat dicetak" value={`${totals.printed}/${certs.length}`} icon={<Award className="h-4 w-4" />} />
-      </div>
+        <StatCard label="Sertifikat dicetak" value={`${totals.printed}/${certs.length}`} />
+      </MetricGrid>
 
       {benefits.length === 0 ? (
         <Card>
@@ -237,7 +238,7 @@ h1 { font-size: 34pt; font-weight: normal; margin: 6mm 0 2mm; color: #7a2a2e; }
                 ? `${pendingGeneration} volunteer sudah tercatat hadir. Buat daftar fee dan sertifikat untuk mereka.`
                 : 'Fee dan sertifikat dibuat untuk volunteer yang sudah check-in di Hari H.'
             }
-            action={canManage && pendingGeneration > 0 && <Button variant="primary" size="sm" onClick={() => setGenOpen(true)}>Buat daftar benefit</Button>}
+            action={canManage && pendingGeneration > 0 && <Button variant="primary" icon={<Sparkles className="h-4 w-4" />} onClick={() => { setGenError(null); setGenOpen(true); }}>Buat daftar benefit</Button>}
           />
         </Card>
       ) : (

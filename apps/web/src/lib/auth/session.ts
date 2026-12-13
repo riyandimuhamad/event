@@ -7,7 +7,13 @@ export const SESSION_COOKIE = 'eventops_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14;
 
 function secret(): string {
-  return process.env.AUTH_SECRET || 'eventops_dev_secret_key_32_chars_minimum_example_12345';
+  const value = process.env.AUTH_SECRET;
+  if (value && value.length >= 32) return value;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('AUTH_SECRET wajib diisi (minimal 32 karakter) di environment production');
+  }
+  // Development fallback only; never used in production builds.
+  return 'eventops-development-only-secret-do-not-use-in-prod';
 }
 
 function sign(payload: string): string {
@@ -100,6 +106,14 @@ export async function getCurrentActor(orgSlug: string, eventId?: string): Promis
   let vendorId: string | undefined;
 
   if (eventId) {
+    // Tenant isolation (C1): the event must belong to the organization in the URL. Without this an
+    // owner of one EO could pass another EO's event id and act on it with their own role.
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(eventId);
+    const event = isUuid
+      ? await prisma.event.findFirst({ where: { id: eventId, organizationId: org.id, deletedAt: null }, select: { id: true } })
+      : null;
+    if (!event) throw new Error('NOT_FOUND');
+
     const divHead = await prisma.division.findFirst({
       where: { eventId, headUserId: user.id, deletedAt: null },
     });

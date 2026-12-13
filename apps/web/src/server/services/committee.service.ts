@@ -1,6 +1,7 @@
 import { prisma, withOrgScope } from '@eventops/db';
 import { Actor, RbacGuard } from '@eventops/shared';
 import { AuditLogger } from '@/lib/audit/audit-logger';
+import { MembershipService } from './membership.service';
 
 export class CommitteeService {
   public static async getCommittee(actor: Actor, eventId: string) {
@@ -37,13 +38,19 @@ export class CommitteeService {
       throw new Error('FORBIDDEN');
     }
 
+    const division = await prisma.division.findFirst({ where: { id: data.divisionId, eventId, deletedAt: null } });
+    if (!division) throw new Error('Divisi tidak ditemukan di event ini');
+    const email = data.email?.trim().toLowerCase() || null;
+    const userId = await MembershipService.linkAccountByEmail(prisma, actor.organizationId, email);
+
     const created = await prisma.committeeMember.create({
       data: {
         organizationId: actor.organizationId,
         eventId,
         divisionId: data.divisionId,
-        fullName: data.fullName,
-        email: data.email,
+        userId,
+        fullName: data.fullName.trim(),
+        email,
         phone: data.phone,
         position: data.position || 'Staf Divisi',
         confirmed: true,
@@ -121,7 +128,10 @@ export class CommitteeService {
       data: {
         ...(data.divisionId ? { divisionId: data.divisionId } : {}),
         ...(data.fullName ? { fullName: data.fullName } : {}),
-        ...(data.email !== undefined ? { email: data.email } : {}),
+        ...(data.email !== undefined ? { email: data.email?.trim().toLowerCase() || null } : {}),
+        ...(!member.userId && data.email
+          ? { userId: await MembershipService.linkAccountByEmail(prisma, actor.organizationId, data.email) }
+          : {}),
         ...(data.phone !== undefined ? { phone: data.phone } : {}),
         ...(data.position !== undefined ? { position: data.position } : {}),
       },

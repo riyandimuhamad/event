@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { randomUUID } from 'crypto';
 import { prisma } from '@eventops/db';
 import { RequisitionService } from './requisition.service';
 import { VolunteerService } from './volunteer.service';
@@ -6,12 +7,19 @@ import { ConsumptionService } from './consumption.service';
 import { BenefitService } from './benefit.service';
 import { Actor } from '@eventops/shared';
 
+/**
+ * Integration tests against a real database. Every test run builds its own organization, event and
+ * people (suffix-tagged so parallel runs never collide) and removes them afterwards, so the suite
+ * does not depend on seed data and leaves the database as it found it.
+ */
 describe('EventOps Domain Services Integration Tests', () => {
+  const tag = randomUUID().slice(0, 8);
   let orgId: string;
   let eventId: string;
   let divAcaraId: string;
   let divLogistikId: string;
   let divKonsumsiId: string;
+  const userIds: string[] = [];
 
   let ownerActor: Actor;
   let headAcaraActor: Actor;
@@ -19,77 +27,152 @@ describe('EventOps Domain Services Integration Tests', () => {
   let headKonsumsiActor: Actor;
   let volunteerActor: Actor;
 
+  const makeUser = async (name: string) => {
+    const user = await prisma.user.create({ data: { email: `${name}.${tag}@test.local`, fullName: `Test ${name}` } });
+    userIds.push(user.id);
+    return user;
+  };
+
   beforeAll(async () => {
-    const org = await prisma.organization.findUnique({
-      where: { slug: 'nusantara-creative' },
-    });
-    if (!org) throw new Error('Database not seeded');
+    const now = new Date();
+    const org = await prisma.organization.create({ data: { slug: `test-org-${tag}`, name: `Test Org ${tag}` } });
     orgId = org.id;
 
-    const event = await prisma.event.findFirst({
-      where: { organizationId: orgId, slug: 'fmn-2026' },
-      include: { divisions: true },
+    const event = await prisma.event.create({
+      data: {
+        organizationId: orgId,
+        name: 'Test Event',
+        slug: `test-event-${tag}`,
+        startsAt: new Date(now.getTime() - 60 * 60 * 1000),
+        endsAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+        status: 'ONGOING',
+        currentPhase: 'DAY_OF',
+      },
     });
-    if (!event) throw new Error('Event not seeded');
     eventId = event.id;
 
-    const divAcara = event.divisions.find((d) => d.code === 'ACR')!;
-    const divLogistik = event.divisions.find((d) => d.code === 'LOG')!;
-    const divKonsumsi = event.divisions.find((d) => d.code === 'KSM')!;
+    const makeDivision = (name: string, code: string) =>
+      prisma.division.create({ data: { organizationId: orgId, eventId, name, code } });
+    divAcaraId = (await makeDivision('Acara', 'ACR')).id;
+    divLogistikId = (await makeDivision('Logistik', 'LOG')).id;
+    divKonsumsiId = (await makeDivision('Konsumsi', 'KSM')).id;
 
-    divAcaraId = divAcara.id;
-    divLogistikId = divLogistik.id;
-    divKonsumsiId = divKonsumsi.id;
+    const [ownerUser, headAcaraUser, headLogistikUser, headKonsumsiUser, volunteerUser] = await Promise.all([
+      makeUser('owner'),
+      makeUser('head-acara'),
+      makeUser('head-logistik'),
+      makeUser('head-konsumsi'),
+      makeUser('volunteer'),
+    ]);
+    await prisma.organizationMember.create({ data: { organizationId: orgId, userId: ownerUser.id, role: 'OWNER' } });
 
-    const ownerUser = await prisma.user.findUnique({ where: { email: 'owner@eventops.local' } });
-    const headAcaraUser = await prisma.user.findUnique({ where: { email: 'head.acara@eventops.local' } });
-    const headLogistikUser = await prisma.user.findUnique({ where: { email: 'head.logistik@eventops.local' } });
-    const headKonsumsiUser = await prisma.user.findUnique({ where: { email: 'head.konsumsi@eventops.local' } });
-    const volunteerUser = await prisma.user.findUnique({ where: { email: 'volunteer@eventops.local' } });
+    // A shift running right now, so check-in (Rule B7) and meal distribution (Rule B6) apply today.
+    const shift = await prisma.shift.create({
+      data: {
+        eventId,
+        divisionId: divAcaraId,
+        name: 'Shift Test',
+        startsAt: new Date(now.getTime() - 60 * 1000),
+        endsAt: new Date(now.getTime() + 6 * 60 * 60 * 1000),
+      },
+    });
+    const makeVolunteer = (code: string, registrationStatus: string, userId?: string) =>
+      prisma.volunteer.create({
+        data: {
+          organizationId: orgId,
+          eventId,
+          divisionId: divAcaraId,
+          code,
+          fullName: `Volunteer ${code}`,
+          registrationStatus,
+          userId,
+          shifts: { create: { shiftId: shift.id } },
+        },
+      });
+    const approved = await makeVolunteer('VOL-0001', 'APPROVED', volunteerUser.id);
+    await makeVolunteer('VOL-0002', 'APPROVED');
+    await makeVolunteer('VOL-0003', 'REJECTED');
 
-    ownerActor = {
-      userId: ownerUser!.id,
-      organizationId: orgId,
-      orgRole: 'OWNER',
-      eventId,
-      eventRole: 'OWNER',
-    };
+    await prisma.consumptionSlot.create({
+      data: {
+        eventId,
+        kind: 'BREAKFAST',
+        label: 'Sarapan Pagi Hari 1',
+        startsAt: new Date(now.getTime() - 60 * 1000),
+        endsAt: new Date(now.getTime() + 3 * 60 * 60 * 1000),
+        targetRecipients: 50,
+        status: 'OPEN',
+      },
+    });
 
+    const vendor = await prisma.vendor.create({
+      data: { organizationId: orgId, name: 'Test Vendor', category: 'SOUND', contactName: 'Kontak Vendor' },
+    });
+    await prisma.vendorCrew.create({ data: { eventId, vendorId: vendor.id, fullName: 'Kru Test', role: 'Operator' } });
+
+    await prisma.benefit.create({
+      data: { eventId, recipientType: 'VOLUNTEER', recipientId: approved.id, kind: 'FEE', status: 'UNPAID', amount: BigInt(150000) },
+    });
+
+    ownerActor = { userId: ownerUser.id, organizationId: orgId, orgRole: 'OWNER', eventId, eventRole: 'OWNER' };
     headAcaraActor = {
-      userId: headAcaraUser!.id,
+      userId: headAcaraUser.id,
       organizationId: orgId,
       orgRole: 'MEMBER',
       eventId,
       eventRole: 'DIVISION_HEAD',
       divisionId: divAcaraId,
     };
-
     headLogistikActor = {
-      userId: headLogistikUser!.id,
+      userId: headLogistikUser.id,
       organizationId: orgId,
       orgRole: 'MEMBER',
       eventId,
       eventRole: 'DIVISION_HEAD',
       divisionId: divLogistikId,
     };
-
     headKonsumsiActor = {
-      userId: headKonsumsiUser!.id,
+      userId: headKonsumsiUser.id,
       organizationId: orgId,
       orgRole: 'MEMBER',
       eventId,
       eventRole: 'DIVISION_HEAD',
       divisionId: divKonsumsiId,
     };
-
     volunteerActor = {
-      userId: volunteerUser!.id,
+      userId: volunteerUser.id,
       organizationId: orgId,
       orgRole: 'MEMBER',
       eventId,
       eventRole: 'VOLUNTEER',
       divisionId: divAcaraId,
     };
+  });
+
+  afterAll(async () => {
+    if (!orgId) return;
+    const event = { eventId };
+    const benefits = await prisma.benefit.findMany({ where: event, select: { id: true } });
+    await prisma.auditLog.deleteMany({ where: { organizationId: orgId } });
+    await prisma.benefitEvent.deleteMany({ where: { benefitId: { in: benefits.map((b) => b.id) } } });
+    await prisma.benefit.deleteMany({ where: event });
+    await prisma.fileLink.deleteMany({ where: { file: { organizationId: orgId } } });
+    await prisma.file.deleteMany({ where: { organizationId: orgId } });
+    await prisma.consumptionDistribution.deleteMany({ where: { slot: event } });
+    await prisma.consumptionSlot.deleteMany({ where: event });
+    await prisma.vendorCrew.deleteMany({ where: event });
+    await prisma.vendor.deleteMany({ where: { organizationId: orgId } });
+    await prisma.requisitionEvent.deleteMany({ where: { requisition: event } });
+    await prisma.requisitionItem.deleteMany({ where: { requisition: event } });
+    await prisma.requisition.deleteMany({ where: event });
+    await prisma.volunteerShift.deleteMany({ where: { shift: event } });
+    await prisma.shift.deleteMany({ where: event });
+    await prisma.volunteer.deleteMany({ where: event });
+    await prisma.division.deleteMany({ where: event });
+    await prisma.event.deleteMany({ where: { organizationId: orgId } });
+    await prisma.organizationMember.deleteMany({ where: { organizationId: orgId } });
+    await prisma.organization.delete({ where: { id: orgId } });
+    await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   });
 
   describe('RequisitionService', () => {
@@ -197,11 +280,8 @@ describe('EventOps Domain Services Integration Tests', () => {
       const rejectedVol = await prisma.volunteer.findFirst({
         where: { eventId, registrationStatus: 'REJECTED' },
       });
-      if (rejectedVol) {
-        await expect(
-          VolunteerService.checkInVolunteer(ownerActor, rejectedVol.code)
-        ).rejects.toThrow('DITOLAK');
-      }
+      expect(rejectedVol).toBeTruthy();
+      await expect(VolunteerService.checkInVolunteer(ownerActor, rejectedVol!.code)).rejects.toThrow('DITOLAK');
     });
   });
 
@@ -217,7 +297,7 @@ describe('EventOps Domain Services Integration Tests', () => {
         data: {
           organizationId: orgId,
           eventId,
-          code: `VOL-TEST-${Date.now().toString().slice(-4)}`,
+          code: `VOL-9${Date.now().toString().slice(-3)}`,
           fullName: 'Test Unchecked Vol',
           registrationStatus: 'APPROVED',
         },
@@ -278,7 +358,7 @@ describe('EventOps Domain Services Integration Tests', () => {
       const slot = await prisma.consumptionSlot.findFirst({
         where: { eventId, status: 'OPEN' },
       });
-      const clientOpId = crypto.randomUUID();
+      const clientOpId = randomUUID();
 
       // Test with volunteer crew (who does not require volunteer shift check-in)
       const crew = await prisma.vendorCrew.findFirst({ where: { eventId } });
@@ -314,11 +394,12 @@ describe('EventOps Domain Services Integration Tests', () => {
         where: { eventId, kind: 'FEE', status: 'UNPAID' },
       });
 
-      if (benefit) {
+      expect(benefit).toBeTruthy();
+      {
         const proof = await prisma.file.create({
           data: {
             organizationId: orgId,
-            storageKey: `test/${crypto.randomUUID()}.pdf`,
+            storageKey: `test/${randomUUID()}.pdf`,
             originalName: 'bukti-transfer.pdf',
             mimeType: 'application/pdf',
             sizeBytes: BigInt(1024),
@@ -328,16 +409,16 @@ describe('EventOps Domain Services Integration Tests', () => {
         });
 
         // Jumping straight from UNPAID to PAID is not allowed
-        await expect(BenefitService.disburseFee(ownerActor, benefit.id, proof.id)).rejects.toThrow('diproses dulu');
+        await expect(BenefitService.disburseFee(ownerActor, benefit!.id, proof.id)).rejects.toThrow('diproses dulu');
 
-        await BenefitService.markProcessing(ownerActor, [benefit.id]);
-        const disbursed = await BenefitService.disburseFee(ownerActor, benefit.id, proof.id);
+        await BenefitService.markProcessing(ownerActor, [benefit!.id]);
+        const disbursed = await BenefitService.disburseFee(ownerActor, benefit!.id, proof.id);
         expect(disbursed.status).toBe('PAID');
         expect(disbursed.proofFileId).toBe(proof.id);
         expect(disbursed.paidAt).toBeTruthy();
 
         const audit = await prisma.auditLog.findFirst({
-          where: { entityType: 'Benefit', entityId: benefit.id, action: 'benefit.disbursed' },
+          where: { entityType: 'Benefit', entityId: benefit!.id, action: 'benefit.disbursed' },
         });
         expect(audit).toBeDefined();
       }
@@ -348,13 +429,14 @@ describe('EventOps Domain Services Integration Tests', () => {
         where: { eventId, kind: 'FEE' },
       });
 
+      expect(benefit).toBeTruthy();
       if (benefit) {
         await expect(
-          BenefitService.disburseFee(headAcaraActor, benefit.id, crypto.randomUUID())
+          BenefitService.disburseFee(headAcaraActor, benefit.id, randomUUID())
         ).rejects.toThrow();
 
         await expect(
-          BenefitService.disburseFee(volunteerActor, benefit.id, crypto.randomUUID())
+          BenefitService.disburseFee(volunteerActor, benefit.id, randomUUID())
         ).rejects.toThrow();
       }
     });

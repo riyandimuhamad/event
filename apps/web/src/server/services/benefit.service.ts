@@ -10,7 +10,7 @@ function isManager(actor: Actor) {
 
 /**
  * Event code for certificate numbers: initials of slug words, with numbers and short words kept whole
- * (festival-musik-nusantara-2026 → FMN2026, fmn-2026 → FMN2026).
+ * (konser-akbar-2027 → KA2027).
  */
 export function eventCertificateCode(slug: string) {
   return slug

@@ -11,6 +11,8 @@ export interface DistributeMealInput {
   clientOpId?: string;
 }
 
+export const SLOT_KINDS = ['BREAKFAST', 'LUNCH', 'DINNER', 'SNACK', 'DRINK'] as const;
+
 export class ConsumptionService {
   public static async getSlots(actor: Actor, eventId: string) {
     const event = await prisma.event.findFirst({
@@ -78,6 +80,49 @@ export class ConsumptionService {
   }
 
   /** Rule B6: anyone with consumption write access may close a slot; only managers may reopen it. */
+  /**
+   * Creates a meal slot (breakfast, lunch, ...). Only the Event Manager plans slots; the target defaults
+   * to the number of approved volunteers when not given.
+   */
+  public static async createSlot(
+    actor: Actor,
+    eventId: string,
+    input: { kind: string; label: string; startsAt: string; endsAt: string; targetRecipients?: number }
+  ) {
+    const isManager = actor.orgRole === 'OWNER' || actor.orgRole === 'ADMIN' || actor.eventRole === 'EVENT_MANAGER';
+    if (!isManager) throw new Error('FORBIDDEN');
+    const event = await prisma.event.findFirst({
+      where: { id: eventId, organizationId: actor.organizationId, deletedAt: null },
+    });
+    if (!event) throw new Error('NOT_FOUND');
+    if (!SLOT_KINDS.includes(input.kind as (typeof SLOT_KINDS)[number])) throw new Error('Jenis slot tidak valid');
+    const label = input.label.trim();
+    if (label.length < 2) throw new Error('Nama slot minimal 2 karakter');
+    const startsAt = new Date(input.startsAt);
+    const endsAt = new Date(input.endsAt);
+    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) throw new Error('Waktu slot tidak valid');
+    if (endsAt <= startsAt) throw new Error('Waktu selesai harus setelah waktu mulai');
+
+    const targetRecipients =
+      input.targetRecipients && input.targetRecipients > 0
+        ? Math.floor(input.targetRecipients)
+        : await prisma.volunteer.count({ where: { eventId, registrationStatus: 'APPROVED', deletedAt: null } });
+
+    const slot = await prisma.consumptionSlot.create({
+      data: { eventId, kind: input.kind, label, startsAt, endsAt, targetRecipients, status: 'OPEN' },
+    });
+    await AuditLogger.log({
+      organizationId: actor.organizationId,
+      eventId,
+      actorId: actor.userId,
+      action: 'consumption.slot_created',
+      entityType: 'ConsumptionSlot',
+      entityId: slot.id,
+      after: { label, kind: input.kind, targetRecipients },
+    });
+    return slot;
+  }
+
   public static async setSlotStatus(actor: Actor, eventId: string, slotId: string, status: 'OPEN' | 'CLOSED') {
     if (!RbacGuard.can(actor, 'write', 'consumption', { organizationId: actor.organizationId, eventId })) {
       throw new Error('FORBIDDEN');
@@ -162,7 +207,7 @@ export class ConsumptionService {
         throw err;
       }
 
-      // Rule B6: Pemberian makan hanya boleh untuk relawan yang sudah check-in
+      // Rule B6: Pemberian makan hanya boleh untuk volunteer yang sudah check-in
       if (input.recipientType === 'VOLUNTEER') {
         const vol = await tx.volunteer.findFirst({
           where: { id: input.recipientId, eventId: slot.eventId, deletedAt: null },
@@ -174,7 +219,7 @@ export class ConsumptionService {
         const today = jakartaDay();
         const hasCheckedIn = vol.shifts.some((s) => s.checkedInAt !== null && jakartaDay(s.checkedInAt) === today);
         if (!hasCheckedIn) {
-          const err = new Error('Relawan belum melakukan check-in hari ini.');
+          const err = new Error('Volunteer belum melakukan check-in hari ini.');
           (err as unknown as { code: string }).code = 'NOT_CHECKED_IN';
           throw err;
         }

@@ -4,29 +4,33 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
-  LayoutDashboard,
+  LayoutGrid,
   Network,
   ShieldCheck,
-  HeartHandshake,
+  Users,
   ClipboardList,
   Truck,
   Mic2,
-  BadgeDollarSign,
+  Handshake,
   PackageOpen,
-  CalendarCheck,
+  ScanLine,
   Award,
-  CalendarRange,
+  CalendarDays,
   ChevronsUpDown,
+  ChevronDown,
+  ChevronRight,
   Check,
   LogOut,
   Menu,
   X,
   WifiOff,
   Plus,
+  Settings,
+  UserRound,
 } from 'lucide-react';
 import { Actor, RbacGuard } from '@eventops/shared';
-import { t } from '@/lib/i18n';
 import { Avatar, cn } from '@/components/ui/kit';
+import { LogoMark } from '@/components/ui/logo';
 
 export interface ShellEvent {
   id: string;
@@ -38,6 +42,7 @@ interface AppShellProps {
   orgName: string;
   event: ShellEvent | null;
   events: ShellEvent[];
+  organizations?: Array<{ slug: string; name: string }>;
   actor: Actor;
   user: { name: string; email: string; roleLabel: string };
   children: React.ReactNode;
@@ -45,39 +50,51 @@ interface AppShellProps {
 
 type NavItem = { title: string; href: string; icon: React.ElementType; show: boolean };
 
-function useNavGroups(orgSlug: string, eventId: string | null, actor: Actor) {
-  if (!eventId) return [];
+const SECTION_TITLES: Record<string, string> = {
+  overview: 'Ringkasan',
+  divisions: 'Divisi',
+  committee: 'Panitia',
+  volunteers: 'Volunteer',
+  requisitions: 'Kebutuhan',
+  vendors: 'Vendor & kru',
+  talents: 'Talent',
+  sponsors: 'Sponsor',
+  'pre-event': 'Pra-event',
+  'day-of': 'Hari H',
+  'post-event': 'Pasca-event',
+};
+
+function eventNav(orgSlug: string, eventId: string, actor: Actor) {
   const base = `/${orgSlug}/events/${eventId}`;
   const ctx = { organizationId: actor.organizationId, eventId };
   const can = (r: Parameters<typeof RbacGuard.can>[2]) => RbacGuard.can(actor, 'read', r, ctx);
+  const external = ['SPONSOR_REP', 'TALENT_MANAGER', 'VENDOR_ADMIN', 'VENDOR_CREW'].includes(actor.eventRole || '');
 
   const groups: Array<{ label?: string; items: NavItem[] }> = [
-    {
-      items: [{ title: t('nav.overview'), href: `${base}/overview`, icon: LayoutDashboard, show: true }],
-    },
+    { items: [{ title: 'Ringkasan', href: `${base}/overview`, icon: LayoutGrid, show: !external }] },
     {
       label: 'Tim',
       items: [
-        { title: t('nav.divisions'), href: `${base}/divisions`, icon: Network, show: can('division') },
-        { title: t('nav.committee'), href: `${base}/committee`, icon: ShieldCheck, show: can('committee') },
-        { title: t('nav.volunteers'), href: `${base}/volunteers`, icon: HeartHandshake, show: can('volunteer') },
+        { title: 'Divisi', href: `${base}/divisions`, icon: Network, show: can('division') },
+        { title: 'Panitia', href: `${base}/committee`, icon: ShieldCheck, show: can('committee') },
+        { title: 'Volunteer', href: `${base}/volunteers`, icon: Users, show: can('volunteer') },
       ],
     },
     {
       label: 'Operasional',
       items: [
-        { title: t('nav.requisitions'), href: `${base}/requisitions`, icon: ClipboardList, show: can('requisition') },
-        { title: t('nav.vendors'), href: `${base}/vendors`, icon: Truck, show: can('vendor') },
-        { title: t('nav.talents'), href: `${base}/talents`, icon: Mic2, show: can('talent') },
-        { title: t('nav.sponsors'), href: `${base}/sponsors`, icon: BadgeDollarSign, show: can('sponsor') },
+        { title: 'Kebutuhan', href: `${base}/requisitions`, icon: ClipboardList, show: can('requisition') },
+        { title: 'Vendor & kru', href: `${base}/vendors`, icon: Truck, show: can('vendor') },
+        { title: 'Talent', href: `${base}/talents`, icon: Mic2, show: can('talent') },
+        { title: 'Sponsor', href: `${base}/sponsors`, icon: Handshake, show: can('sponsor') },
       ],
     },
     {
-      label: 'Fase event',
+      label: 'Pelaksanaan',
       items: [
-        { title: t('nav.preEvent'), href: `${base}/pre-event`, icon: PackageOpen, show: can('logistics') },
-        { title: t('nav.dayOf'), href: `${base}/day-of`, icon: CalendarCheck, show: can('consumption') || can('checkin') },
-        { title: t('nav.postEvent'), href: `${base}/post-event`, icon: Award, show: can('benefit') },
+        { title: 'Pra-event', href: `${base}/pre-event`, icon: PackageOpen, show: can('logistics') },
+        { title: 'Hari H', href: `${base}/day-of`, icon: ScanLine, show: can('consumption') || can('checkin') },
+        { title: 'Pasca-event', href: `${base}/post-event`, icon: Award, show: can('benefit') },
       ],
     },
   ];
@@ -85,108 +102,135 @@ function useNavGroups(orgSlug: string, eventId: string | null, actor: Actor) {
   return groups.map((g) => ({ ...g, items: g.items.filter((i) => i.show) })).filter((g) => g.items.length > 0);
 }
 
-function EventSwitcher({
+function useClickOutside(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) close();
+    };
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open, close]);
+  return ref;
+}
+
+function Menu_({ open, children, className }: { open: boolean; children: React.ReactNode; className?: string }) {
+  if (!open) return null;
+  return (
+    <div className={cn('absolute z-50 rounded-lg border border-border bg-surface p-1 shadow-lg animate-pop-in', className)}>
+      {children}
+    </div>
+  );
+}
+
+const menuItem = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-text hover:bg-surface-muted';
+
+function OrgSwitcher({
   orgSlug,
   orgName,
-  event,
-  events,
-  canCreate,
+  organizations,
 }: {
   orgSlug: string;
   orgName: string;
-  event: ShellEvent | null;
-  events: ShellEvent[];
-  canCreate: boolean;
+  organizations: Array<{ slug: string; name: string }>;
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const pathname = usePathname();
-
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, []);
-
-  // Keep the current module when switching events.
-  const section = event ? pathname.split(`/${event.id}/`)[1]?.split('/')[0] || 'overview' : 'overview';
-
+  const ref = useClickOutside(open, () => setOpen(false));
   return (
     <div className="relative" ref={ref}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="flex w-full items-center gap-2.5 rounded-lg border border-border bg-surface px-2.5 py-2 text-left hover:bg-surface-muted"
+        className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-surface-muted"
       >
-        <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md bg-accent text-white text-xs font-bold">
-          EO
-        </span>
+        <LogoMark size={26} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[11px] text-text-muted">{orgName}</span>
-          <span className="block truncate text-[13px] font-medium text-text">{event ? event.name : 'Pilih event'}</span>
+          <span className="block truncate text-[13px] font-semibold text-text">{orgName}</span>
+          <span className="block text-[11px] text-text-subtle">EventOps</span>
         </span>
-        <ChevronsUpDown className="w-4 h-4 text-text-subtle flex-shrink-0" />
+        <ChevronsUpDown className="h-3.5 w-3.5 flex-shrink-0 text-text-subtle" />
       </button>
-
-      {open && (
-        <div className="absolute left-0 right-0 z-50 mt-1 rounded-lg border border-border bg-surface p-1 shadow-lg animate-fade-in">
-          <p className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-text-muted">Event</p>
-          <div className="max-h-64 overflow-y-auto">
-            {events.length === 0 && <p className="px-2 py-1.5 text-[13px] text-text-muted">Belum ada event</p>}
-            {events.map((ev) => (
-              <Link
-                key={ev.id}
-                href={`/${orgSlug}/events/${ev.id}/${section}`}
-                onClick={() => setOpen(false)}
-                className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-[13px] text-text hover:bg-surface-muted"
-              >
-                <span className="truncate">{ev.name}</span>
-                {event?.id === ev.id && <Check className="w-3.5 h-3.5 text-accent flex-shrink-0" />}
-              </Link>
-            ))}
-          </div>
-          <div className="mt-1 border-t border-border pt-1">
-            <Link
-              href={`/${orgSlug}/events`}
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-text hover:bg-surface-muted"
-            >
-              <CalendarRange className="w-3.5 h-3.5 text-text-muted" />
-              Semua event
-            </Link>
-            {canCreate && (
-              <Link
-                href={`/${orgSlug}/events?new=1`}
-                onClick={() => setOpen(false)}
-                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-text hover:bg-surface-muted"
-              >
-                <Plus className="w-3.5 h-3.5 text-text-muted" />
-                Buat event baru
-              </Link>
-            )}
-          </div>
-        </div>
-      )}
+      <Menu_ open={open} className="left-0 right-0 mt-1">
+        <p className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-text-subtle">Organisasi</p>
+        {organizations.map((o) => (
+          <Link key={o.slug} href={`/${o.slug}/events`} onClick={() => setOpen(false)} className={menuItem}>
+            <span className="min-w-0 flex-1 truncate">{o.name}</span>
+            {o.slug === orgSlug && <Check className="h-3.5 w-3.5 text-accent" />}
+          </Link>
+        ))}
+        <div className="my-1 border-t border-border" />
+        <Link href="/onboarding/new" onClick={() => setOpen(false)} className={cn(menuItem, 'text-text-muted')}>
+          <Plus className="h-3.5 w-3.5" /> Buat organisasi baru
+        </Link>
+      </Menu_>
     </div>
   );
 }
 
-function UserMenu({ user }: { user: AppShellProps['user'] }) {
+function EventSwitcher({
+  orgSlug,
+  event,
+  events,
+  canCreate,
+}: {
+  orgSlug: string;
+  event: ShellEvent | null;
+  events: ShellEvent[];
+  canCreate: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useClickOutside(open, () => setOpen(false));
+  const pathname = usePathname();
+  const section = event ? pathname.split(`/${event.id}/`)[1]?.split('/')[0] || 'overview' : 'overview';
+
+  return (
+    <div className="relative min-w-0" ref={ref}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex min-w-0 max-w-[260px] items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] font-medium text-text hover:bg-surface-muted"
+      >
+        <span className="truncate">{event ? event.name : 'Pilih event'}</span>
+        <ChevronDown className="h-3.5 w-3.5 flex-shrink-0 text-text-subtle" />
+      </button>
+      <Menu_ open={open} className="left-0 mt-1 w-72">
+        <p className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-text-subtle">Event</p>
+        <div className="max-h-72 overflow-y-auto">
+          {events.length === 0 && <p className="px-2 py-1.5 text-[13px] text-text-muted">Belum ada event</p>}
+          {events.map((ev) => (
+            <Link key={ev.id} href={`/${orgSlug}/events/${ev.id}/${section}`} onClick={() => setOpen(false)} className={menuItem}>
+              <span className="min-w-0 flex-1 truncate">{ev.name}</span>
+              {event?.id === ev.id && <Check className="h-3.5 w-3.5 text-accent" />}
+            </Link>
+          ))}
+        </div>
+        <div className="my-1 border-t border-border" />
+        <Link href={`/${orgSlug}/events`} onClick={() => setOpen(false)} className={cn(menuItem, 'text-text-muted')}>
+          <CalendarDays className="h-3.5 w-3.5" /> Semua event
+        </Link>
+        {canCreate && (
+          <Link href={`/${orgSlug}/events?new=1`} onClick={() => setOpen(false)} className={cn(menuItem, 'text-text-muted')}>
+            <Plus className="h-3.5 w-3.5" /> Buat event
+          </Link>
+        )}
+      </Menu_>
+    </div>
+  );
+}
+
+function UserMenu({ user, orgSlug }: { user: AppShellProps['user']; orgSlug: string }) {
   const [open, setOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useClickOutside(open, () => setOpen(false));
   const router = useRouter();
-
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, []);
 
   const logout = async () => {
     setLoggingOut(true);
@@ -197,38 +241,31 @@ function UserMenu({ user }: { user: AppShellProps['user'] }) {
 
   return (
     <div className="relative" ref={ref}>
-      {open && (
-        <div className="absolute bottom-full left-0 right-0 z-50 mb-1 rounded-lg border border-border bg-surface p-1 shadow-lg animate-fade-in">
-          <div className="px-2 py-1.5">
-            <p className="truncate text-[13px] font-medium">{user.name}</p>
-            <p className="truncate text-xs text-text-muted">{user.email}</p>
-          </div>
-          <div className="border-t border-border mt-1 pt-1">
-            <button
-              type="button"
-              onClick={logout}
-              disabled={loggingOut}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-danger hover:bg-danger-subtle disabled:opacity-60"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              {loggingOut ? 'Keluar…' : 'Keluar'}
-            </button>
-          </div>
-        </div>
-      )}
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-surface-muted"
+        aria-label="Menu akun"
+        className="flex items-center gap-2 rounded-full p-0.5 hover:bg-surface-muted"
       >
-        <Avatar name={user.name} size={30} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium">{user.name}</span>
-          <span className="block truncate text-[11px] text-text-muted">{user.roleLabel}</span>
-        </span>
-        <ChevronsUpDown className="w-4 h-4 text-text-subtle flex-shrink-0" />
+        <Avatar name={user.name} size={28} />
       </button>
+      <Menu_ open={open} className="right-0 mt-1.5 w-64">
+        <div className="px-2 py-2">
+          <p className="truncate text-[13px] font-medium text-text">{user.name}</p>
+          <p className="truncate text-[12px] text-text-muted">{user.email}</p>
+          <p className="mt-1.5 inline-flex rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-text-muted">
+            {user.roleLabel}
+          </p>
+        </div>
+        <div className="my-1 border-t border-border" />
+        <Link href={`/${orgSlug}/settings?tab=account`} onClick={() => setOpen(false)} className={menuItem}>
+          <UserRound className="h-3.5 w-3.5 text-text-muted" /> Akun saya
+        </Link>
+        <button type="button" onClick={logout} disabled={loggingOut} className={cn(menuItem, 'text-danger hover:bg-danger-subtle')}>
+          <LogOut className="h-3.5 w-3.5" /> {loggingOut ? 'Keluar…' : 'Keluar'}
+        </button>
+      </Menu_>
     </div>
   );
 }
@@ -248,126 +285,150 @@ function OfflineBanner() {
   }, []);
   if (online) return null;
   return (
-    <div className="flex items-center gap-2 bg-warning-subtle px-4 py-2 text-[13px] text-warning border-b border-warning/20">
-      <WifiOff className="w-4 h-4" />
-      Anda sedang offline. Aksi di halaman Hari H disimpan di perangkat dan dikirim saat online.
+    <div className="flex items-center gap-2 border-b border-warning/20 bg-warning-subtle px-4 py-2 text-[13px] text-warning">
+      <WifiOff className="h-4 w-4" />
+      Offline. Check-in dan konsumsi di halaman Hari H disimpan di perangkat dan dikirim saat online.
     </div>
   );
 }
 
-export function AppShell({ orgSlug, orgName, event, events, actor, user, children }: AppShellProps) {
+function NavLink({ item, active }: { item: NavItem; active: boolean }) {
+  const Icon = item.icon;
+  return (
+    <Link
+      href={item.href}
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'group flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors',
+        active ? 'bg-surface font-medium text-text shadow-xs ring-1 ring-border' : 'text-text-muted hover:bg-surface-sunken hover:text-text'
+      )}
+    >
+      <Icon className={cn('h-4 w-4 flex-shrink-0', active ? 'text-accent' : 'text-text-subtle group-hover:text-text-muted')} />
+      <span className="truncate">{item.title}</span>
+    </Link>
+  );
+}
+
+export function AppShell({ orgSlug, orgName, event, events, organizations, actor, user, children }: AppShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const groups = useNavGroups(orgSlug, event?.id ?? null, actor);
-  const canManageEvents = actor.orgRole === 'OWNER' || actor.orgRole === 'ADMIN';
+  const groups = event ? eventNav(orgSlug, event.id, actor) : [];
+  const isOrgManager = actor.orgRole === 'OWNER' || actor.orgRole === 'ADMIN';
+  const orgs = organizations && organizations.length > 0 ? organizations : [{ slug: orgSlug, name: orgName }];
 
   useEffect(() => setMobileOpen(false), [pathname]);
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+  const section = event ? pathname.split(`/${event.id}/`)[1]?.split('/')[0] : undefined;
+  const pageTitle = section
+    ? SECTION_TITLES[section]
+    : pathname.endsWith('/settings')
+      ? 'Pengaturan'
+      : 'Semua event';
+
+  const orgLinks: NavItem[] = [
+    { title: 'Semua event', href: `/${orgSlug}/events`, icon: CalendarDays, show: true },
+    { title: 'Pengaturan', href: `/${orgSlug}/settings`, icon: Settings, show: true },
+  ];
 
   const sidebar = (
     <div className="flex h-full flex-col">
-      <div className="p-3">
-        <EventSwitcher orgSlug={orgSlug} orgName={orgName} event={event} events={events} canCreate={canManageEvents} />
+      <div className="px-3 pb-2 pt-3">
+        <OrgSwitcher orgSlug={orgSlug} orgName={orgName} organizations={orgs} />
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3 pb-3" aria-label="Navigasi utama">
-        {canManageEvents && (
-          <Link
-            href={`/${orgSlug}/events`}
-            className={cn(
-              'mb-1 flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors',
-              pathname === `/${orgSlug}/events`
-                ? 'bg-accent-subtle text-accent font-medium'
-                : 'text-text-muted hover:bg-surface-muted hover:text-text'
-            )}
-          >
-            <CalendarRange className="w-4 h-4" />
-            Semua event
-          </Link>
-        )}
-        {groups.map((group, gi) => (
-          <div key={gi} className={gi > 0 || canManageEvents ? 'mt-4' : ''}>
-            {group.label && (
-              <p className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wide text-text-subtle">{group.label}</p>
-            )}
-            <ul className="space-y-0.5">
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = isActive(item.href);
-                return (
-                  <li key={item.href}>
-                    <Link
-                      href={item.href}
-                      aria-current={active ? 'page' : undefined}
-                      className={cn(
-                        'flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors',
-                        active
-                          ? 'bg-accent-subtle text-accent font-medium'
-                          : 'text-text-muted hover:bg-surface-muted hover:text-text'
-                      )}
-                    >
-                      <Icon className="w-4 h-4 flex-shrink-0" />
-                      <span className="truncate">{item.title}</span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
+      <nav className="flex-1 overflow-y-auto px-3 pb-4" aria-label="Navigasi utama">
+        <ul className="space-y-0.5">
+          {orgLinks.map((item) => (
+            <li key={item.href}>
+              <NavLink item={item} active={pathname === item.href} />
+            </li>
+          ))}
+        </ul>
+
+        {event && (
+          <div className="mt-5">
+            <p className="truncate px-2 pb-2 text-[12px] font-semibold text-text" title={event.name}>
+              {event.name}
+            </p>
+            {groups.map((group, gi) => (
+              <div key={gi} className={gi > 0 ? 'mt-4' : ''}>
+                {group.label && <p className="px-2 pb-1 text-[11px] font-medium text-text-subtle">{group.label}</p>}
+                <ul className="space-y-0.5">
+                  {group.items.map((item) => (
+                    <li key={item.href}>
+                      <NavLink item={item} active={isActive(item.href)} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
       </nav>
 
-      <div className="border-t border-border p-2">
-        <UserMenu user={user} />
+      <div className="border-t border-border px-4 py-3 text-[11px] text-text-subtle">
+        Masuk sebagai <span className="font-medium text-text-muted">{user.roleLabel}</span>
       </div>
     </div>
   );
 
   return (
     <div className="min-h-screen bg-bg">
-      {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 border-r border-border bg-surface lg:block">{sidebar}</aside>
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 border-r border-border bg-surface-muted lg:block">{sidebar}</aside>
 
-      {/* Mobile drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setMobileOpen(false)} aria-hidden="true" />
-          <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] bg-surface shadow-xl animate-fade-in">
+          <div className="absolute inset-0 bg-[rgb(28_25_23/0.45)] animate-fade-in" onClick={() => setMobileOpen(false)} aria-hidden="true" />
+          <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] border-r border-border bg-surface-muted shadow-lg animate-pop-in">
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
               aria-label="Tutup menu"
-              className="absolute right-2 top-3.5 z-10 p-2 rounded-md text-text-muted hover:bg-surface-muted"
+              className="absolute right-2 top-3 z-10 rounded-md p-2 text-text-muted hover:bg-surface-sunken"
             >
-              <X className="w-4 h-4" />
+              <X className="h-4 w-4" />
             </button>
-            <div className="h-full pt-10">{sidebar}</div>
+            <div className="h-full pt-1">{sidebar}</div>
           </aside>
         </div>
       )}
 
       <div className="lg:pl-60">
-        {/* Mobile top bar */}
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-border bg-surface px-3 lg:hidden">
+        <header className="no-print sticky top-0 z-20 flex h-12 items-center gap-2 border-b border-border bg-surface/90 px-3 backdrop-blur supports-[backdrop-filter]:bg-surface/75 sm:px-5">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
             aria-label="Buka menu"
-            className="p-2 rounded-md text-text hover:bg-surface-muted"
+            className="-ml-1 rounded-md p-1.5 text-text hover:bg-surface-muted lg:hidden"
           >
-            <Menu className="w-5 h-5" />
+            <Menu className="h-5 w-5" />
           </button>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[11px] text-text-muted">{orgName}</p>
-            <p className="truncate text-sm font-medium">{event?.name || 'Semua event'}</p>
-          </div>
-          <Avatar name={user.name} size={30} />
+
+          <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-[13px]">
+            <Link href={`/${orgSlug}/events`} className="hidden truncate rounded-md px-1.5 py-1 text-text-muted hover:text-text sm:block">
+              {orgName}
+            </Link>
+            <ChevronRight className="hidden h-3.5 w-3.5 flex-shrink-0 text-text-subtle sm:block" />
+            {event ? (
+              <EventSwitcher orgSlug={orgSlug} event={event} events={events} canCreate={isOrgManager} />
+            ) : (
+              <span className="truncate px-1.5 font-medium text-text">{pageTitle}</span>
+            )}
+            {event && pageTitle && (
+              <>
+                <ChevronRight className="h-3.5 w-3.5 flex-shrink-0 text-text-subtle" />
+                <span className="truncate px-1.5 text-text-muted">{pageTitle}</span>
+              </>
+            )}
+          </nav>
+
+          <UserMenu user={user} orgSlug={orgSlug} />
         </header>
 
         <OfflineBanner />
 
-        <main className="mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</main>
+        <main className="mx-auto w-full max-w-[1320px] px-4 pb-16 pt-6 sm:px-6 lg:px-8 lg:pt-7">{children}</main>
       </div>
     </div>
   );

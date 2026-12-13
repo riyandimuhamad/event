@@ -208,7 +208,7 @@ export function VolunteerImportModal({ open, onClose, onImported, divisions, api
           </button>
         ) : (
           <>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {mapField('fullName', 'Kolom nama', true)}
               {mapField('email', 'Kolom email')}
               {mapField('phone', 'Kolom WhatsApp')}

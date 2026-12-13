@@ -206,7 +206,41 @@ export function CommitteeClient({ initialCommittee, divisions, actor, orgSlug, e
               }
             />
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <ul className="divide-y divide-border-subtle md:hidden">
+              {filtered.map((m) => (
+                <li key={m.id} className="flex items-start gap-3 px-4 py-3.5">
+                  <Avatar name={m.fullName} size={32} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-text">{m.fullName}</p>
+                        <p className="truncate text-xs text-text-muted">
+                          {m.position || 'Staf divisi'} · {m.division.name}
+                        </p>
+                      </div>
+                      {m.confirmed ? <Badge tone="success">Terkonfirmasi</Badge> : <Badge tone="warning">Belum</Badge>}
+                    </div>
+                    {(m.phone || m.email) && (
+                      <p className="mt-1.5 truncate text-xs text-text-muted">
+                        {[m.phone, m.email].filter(Boolean).map((c) => (canSeeContacts ? c : maskContact(c as string))).join(' · ')}
+                      </p>
+                    )}
+                    {canManage && canEditMember(m) && (
+                      <div className="-ml-2.5 mt-1 flex gap-1">
+                        <Button variant="ghost" size="sm" icon={<Pencil className="w-3.5 h-3.5" />} onClick={() => openEdit(m)}>
+                          Ubah
+                        </Button>
+                        <Button variant="ghost" size="sm" icon={<Trash2 className="w-3.5 h-3.5" />} onClick={() => remove(m)}>
+                          Hapus
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto md:block">
               <table className="table-base">
                 <thead>
                   <tr>
@@ -272,6 +306,7 @@ export function CommitteeClient({ initialCommittee, divisions, actor, orgSlug, e
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </Card>
       )}
@@ -289,7 +324,7 @@ export function CommitteeClient({ initialCommittee, divisions, actor, orgSlug, e
           </>
         }
       >
-        <form id="committee-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
+        <form id="committee-form" onSubmit={submit} className="grid grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
           <Field label="Nama lengkap" required className="sm:col-span-2">
             {(id) => (
               <input id={id} value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} className="input" autoFocus />

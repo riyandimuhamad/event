@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, BadgeDollarSign, Trash2, CheckCircle2, Circle, Loader } from 'lucide-react';
 import { Actor } from '@eventops/shared';
-import { Badge, Button, Card, EmptyState, Field, Modal, PageHeader, Progress, StatCard, apiRequest, formatRupiah, cn } from '@/components/ui/kit';
+import { Badge, Button, Card, EmptyState, Field, Modal, PageHeader, Progress, MetricGrid, StatCard, apiRequest, formatRupiah, cn } from '@/components/ui/kit';
 import { useToast } from '@/components/ui/Toast';
 
 interface DeliverableData {
@@ -173,7 +173,7 @@ export function SponsorsClient({ initialSponsors, actor, orgSlug, eventId }: Spo
         }
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <MetricGrid>
         <StatCard label="Nilai kontrak" value={formatRupiah(totalValue)} hint={`${sponsors.length} sponsor`} />
         <StatCard
           label="Sudah dibayar"
@@ -182,14 +182,14 @@ export function SponsorsClient({ initialSponsors, actor, orgSlug, eventId }: Spo
           tone="success"
         />
         <StatCard label="Deliverable selesai" value={`${delivered}/${allDeliverables.length}`} />
-      </div>
+      </MetricGrid>
 
       {sponsors.length === 0 ? (
         <Card>
           <EmptyState icon={<BadgeDollarSign className="w-5 h-5" />} title="Belum ada sponsor" description="Catat sponsor, nilai paket, dan daftar kewajiban yang dijanjikan." />
         </Card>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {sponsors.map((s) => {
             const done = s.deliverables.filter((d) => d.status === 'DELIVERED').length;
             return (
@@ -293,7 +293,7 @@ export function SponsorsClient({ initialSponsors, actor, orgSlug, eventId }: Spo
           </>
         }
       >
-        <form id="sponsor-form" onSubmit={submitSponsor} className="grid gap-4 sm:grid-cols-2" noValidate>
+        <form id="sponsor-form" onSubmit={submitSponsor} className="grid grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
           <Field label="Nama perusahaan" required className="sm:col-span-2">
             {(id) => (
               <input id={id} value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} className="input" autoFocus />

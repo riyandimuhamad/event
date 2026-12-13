@@ -170,7 +170,7 @@ export class DivisionService {
     const { committeeMembers, volunteers, requisitionsFrom, requisitionsTo } = division._count;
     if (committeeMembers > 0 || volunteers > 0 || requisitionsFrom > 0 || requisitionsTo > 0) {
       const err = new Error(
-        'Divisi tidak dapat dihapus karena masih memiliki anggota panitia, relawan, atau kebutuhan terbuka.'
+        'Divisi tidak dapat dihapus karena masih memiliki anggota panitia, volunteer, atau kebutuhan terbuka.'
       );
       (err as unknown as { code: string }).code = 'DIVISION_HAS_ACTIVE_DEPENDENCIES';
       throw err;

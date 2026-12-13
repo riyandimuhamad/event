@@ -20,6 +20,8 @@ interface VendorOrderData {
   description: string;
   amount: bigint | number;
   status: string;
+  divisionName?: string;
+  dueAt?: string | null;
 }
 
 interface VendorData {
@@ -38,7 +40,14 @@ interface VendorsClientProps {
   actor: Actor;
   orgSlug: string;
   eventId: string;
+  divisions: Array<{ id: string; name: string }>;
 }
+
+const NEXT_ORDER_ACTION: Record<string, { to: string; label: string } | undefined> = {
+  DRAFT: { to: 'CONFIRMED', label: 'Konfirmasi' },
+  CONFIRMED: { to: 'DELIVERED', label: 'Tandai terkirim' },
+  DELIVERED: { to: 'PAID', label: 'Tandai lunas' },
+};
 
 const CATEGORIES: Record<string, string> = {
   SOUND: 'Sound system',
@@ -59,7 +68,7 @@ const ORDER_STATUS: Record<string, { label: string; tone: 'neutral' | 'info' | '
   CANCELLED: { label: 'Batal', tone: 'warning' },
 };
 
-export function VendorsClient({ initialVendors, actor, orgSlug, eventId }: VendorsClientProps) {
+export function VendorsClient({ initialVendors, actor, orgSlug, eventId, divisions }: VendorsClientProps) {
   const router = useRouter();
   const toast = useToast();
   const qs = `orgSlug=${orgSlug}&eventId=${eventId}`;
@@ -72,6 +81,67 @@ export function VendorsClient({ initialVendors, actor, orgSlug, eventId }: Vendo
   const [crewForm, setCrewForm] = useState({ fullName: '', role: '', phone: '' });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [orderFor, setOrderFor] = useState<VendorData | null>(null);
+  const [orderForm, setOrderForm] = useState({ description: '', amount: '', divisionId: '', dueAt: '' });
+  const [orderBusy, setOrderBusy] = useState<string | null>(null);
+
+  const openOrder = (v: VendorData) => {
+    setOrderForm({ description: '', amount: '', divisionId: divisions[0]?.id || '', dueAt: '' });
+    setError(null);
+    setOrderFor(v);
+  };
+
+  const submitOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orderFor) return;
+    setError(null);
+    const amount = Number(orderForm.amount.replace(/[^0-9]/g, ''));
+    if (!orderForm.description.trim()) return setError('Deskripsi pesanan wajib diisi');
+    if (!amount) return setError('Nilai pesanan wajib diisi');
+    if (!orderForm.divisionId) return setError('Pilih divisi pemesan');
+    setSaving(true);
+    try {
+      await apiRequest(`/api/v1/vendors/${orderFor.id}/orders?${qs}`, {
+        method: 'POST',
+        body: JSON.stringify({
+          description: orderForm.description,
+          amount,
+          divisionId: orderForm.divisionId,
+          dueAt: orderForm.dueAt ? new Date(orderForm.dueAt).toISOString() : null,
+        }),
+      });
+      toast.success('Pesanan dibuat', `${orderFor.name} · ${formatRupiah(amount)}`);
+      setExpanded(orderFor.id);
+      setOrderFor(null);
+      router.refresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const moveOrder = async (v: VendorData, o: VendorOrderData, to: string) => {
+    if (to === 'CANCELLED') {
+      const ok = await toast.confirm({
+        title: 'Batalkan pesanan?',
+        message: `${o.description} dari ${v.name}. Pesanan yang dibatalkan tidak bisa diaktifkan lagi.`,
+        confirmLabel: 'Batalkan pesanan',
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
+    setOrderBusy(o.id);
+    try {
+      await apiRequest(`/api/v1/vendors/${v.id}/orders/${o.id}?${qs}`, { method: 'PATCH', body: JSON.stringify({ status: to }) });
+      toast.success('Status pesanan diperbarui', ORDER_STATUS[to]?.label);
+      router.refresh();
+    } catch (err) {
+      toast.error('Gagal mengubah pesanan', (err as Error).message);
+    } finally {
+      setOrderBusy(null);
+    }
+  };
 
   const vendors = initialVendors;
 
@@ -195,16 +265,15 @@ export function VendorsClient({ initialVendors, actor, orgSlug, eventId }: Vendo
                         </p>
                       </div>
                     </button>
-                    <div className="flex items-center gap-4 pl-7 sm:pl-0 text-[13px]">
-                      <span className="text-text-muted">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pl-7 text-[13px] sm:flex-nowrap sm:pl-0">
+                      <span className="whitespace-nowrap text-text-muted">
                         <span className="font-medium text-text tabular-nums">{v.crews.length}</span> kru
-                      </span>
-                      <span className="text-text-muted">
+                        <span className="mx-1.5 text-text-subtle">·</span>
                         <span className="font-medium text-text tabular-nums">{v.orders.length}</span> pesanan
-                        {orderTotal > 0 && <span> · {formatRupiah(orderTotal)}</span>}
+                        {orderTotal > 0 && <span className="num"> · {formatRupiah(orderTotal)}</span>}
                       </span>
                       {canManage && (
-                        <div className="flex gap-1">
+                        <div className="-ml-2.5 flex gap-1 sm:ml-0">
                           <Button
                             size="sm"
                             variant="ghost"
@@ -216,6 +285,9 @@ export function VendorsClient({ initialVendors, actor, orgSlug, eventId }: Vendo
                             }}
                           >
                             Kru
+                          </Button>
+                          <Button size="sm" variant="ghost" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => openOrder(v)}>
+                            Pesanan
                           </Button>
                           <Button size="sm" variant="ghost" aria-label={`Hapus ${v.name}`} onClick={() => removeVendor(v)}>
                             <Trash2 className="w-3.5 h-3.5" />
@@ -263,18 +335,53 @@ export function VendorsClient({ initialVendors, actor, orgSlug, eventId }: Vendo
                       <div>
                         <p className="text-xs font-medium text-text-muted">Pesanan</p>
                         {v.orders.length === 0 ? (
-                          <p className="mt-2 text-[13px] text-text-subtle">Belum ada pesanan untuk event ini.</p>
+                          <p className="mt-2 text-[13px] text-text-subtle">
+                            Belum ada pesanan untuk event ini.
+                            {canManage && (
+                              <button type="button" onClick={() => openOrder(v)} className="ml-1 font-medium text-accent hover:underline">
+                                Buat pesanan
+                              </button>
+                            )}
+                          </p>
                         ) : (
-                          <ul className="mt-2 space-y-1.5 text-[13px]">
-                            {v.orders.map((o) => (
-                              <li key={o.id} className="flex items-start justify-between gap-2">
-                                <span className="min-w-0">
-                                  {o.description}
-                                  <span className="block text-xs text-text-muted">{formatRupiah(Number(o.amount))}</span>
-                                </span>
-                                <Badge tone={ORDER_STATUS[o.status]?.tone || 'neutral'}>{ORDER_STATUS[o.status]?.label || o.status}</Badge>
-                              </li>
-                            ))}
+                          <ul className="mt-2 divide-y divide-border-subtle text-[13px]">
+                            {v.orders.map((o) => {
+                              const next = NEXT_ORDER_ACTION[o.status];
+                              return (
+                                <li key={o.id} className="py-2 first:pt-0">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <span className="min-w-0">
+                                      <span className={cn(o.status === 'CANCELLED' && 'text-text-muted line-through')}>{o.description}</span>
+                                      <span className="block text-xs text-text-muted num">
+                                        {formatRupiah(Number(o.amount))}
+                                        {o.divisionName && ` · ${o.divisionName}`}
+                                      </span>
+                                    </span>
+                                    <Badge tone={ORDER_STATUS[o.status]?.tone || 'neutral'}>{ORDER_STATUS[o.status]?.label || o.status}</Badge>
+                                  </div>
+                                  {canManage && next && (
+                                    <div className="mt-1.5 flex gap-3 text-xs">
+                                      <button
+                                        type="button"
+                                        disabled={orderBusy === o.id}
+                                        onClick={() => moveOrder(v, o, next.to)}
+                                        className="font-medium text-accent hover:underline disabled:opacity-50"
+                                      >
+                                        {next.label}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={orderBusy === o.id}
+                                        onClick={() => moveOrder(v, o, 'CANCELLED')}
+                                        className="text-text-muted hover:text-danger disabled:opacity-50"
+                                      >
+                                        Batalkan
+                                      </button>
+                                    </div>
+                                  )}
+                                </li>
+                              );
+                            })}
                           </ul>
                         )}
                       </div>
@@ -286,6 +393,70 @@ export function VendorsClient({ initialVendors, actor, orgSlug, eventId }: Vendo
           </ul>
         )}
       </Card>
+
+      <Modal
+        open={!!orderFor}
+        onClose={() => setOrderFor(null)}
+        title={orderFor ? `Pesanan ke ${orderFor.name}` : 'Pesanan'}
+        description="Catat barang atau jasa yang dipesan. Status bergerak dari Draft, Dikonfirmasi, Terkirim, sampai Lunas."
+        footer={
+          <>
+            <Button onClick={() => setOrderFor(null)}>Batal</Button>
+            <Button variant="primary" type="submit" form="order-form" loading={saving} disabled={divisions.length === 0}>
+              Simpan pesanan
+            </Button>
+          </>
+        }
+      >
+        {divisions.length === 0 ? (
+          <p className="text-[13px] text-text-muted">Buat divisi dulu. Setiap pesanan dicatat atas nama divisi yang membutuhkan.</p>
+        ) : (
+          <form id="order-form" onSubmit={submitOrder} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {error && <p className="sm:col-span-2 rounded-md border border-danger/20 bg-danger-subtle px-3 py-2 text-[13px] text-danger">{error}</p>}
+            <Field label="Deskripsi" required className="sm:col-span-2">
+              {(id) => (
+                <input
+                  id={id}
+                  className="input"
+                  value={orderForm.description}
+                  onChange={(e) => setOrderForm({ ...orderForm, description: e.target.value })}
+                  placeholder="Sewa sound system 10.000 watt, 2 hari"
+                  autoFocus
+                />
+              )}
+            </Field>
+            <Field label="Nilai (Rp)" required>
+              {(id) => (
+                <input
+                  id={id}
+                  className="input num"
+                  inputMode="numeric"
+                  value={orderForm.amount}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/[^0-9]/g, '');
+                    setOrderForm({ ...orderForm, amount: digits ? Number(digits).toLocaleString('id-ID') : '' });
+                  }}
+                  placeholder="15.000.000"
+                />
+              )}
+            </Field>
+            <Field label="Divisi pemesan" required>
+              {(id) => (
+                <select id={id} className="input" value={orderForm.divisionId} onChange={(e) => setOrderForm({ ...orderForm, divisionId: e.target.value })}>
+                  {divisions.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="Jatuh tempo" hint="Opsional." className="sm:col-span-2">
+              {(id) => <input id={id} type="date" className="input" value={orderForm.dueAt} onChange={(e) => setOrderForm({ ...orderForm, dueAt: e.target.value })} />}
+            </Field>
+          </form>
+        )}
+      </Modal>
 
       <Modal
         open={vendorOpen}
@@ -300,7 +471,7 @@ export function VendorsClient({ initialVendors, actor, orgSlug, eventId }: Vendo
           </>
         }
       >
-        <form id="vendor-form" onSubmit={submitVendor} className="grid gap-4 sm:grid-cols-2" noValidate>
+        <form id="vendor-form" onSubmit={submitVendor} className="grid grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
           <Field label="Nama vendor" required className="sm:col-span-2">
             {(id) => (
               <input id={id} value={vendorForm.name} onChange={(e) => setVendorForm({ ...vendorForm, name: e.target.value })} className="input" autoFocus />
@@ -354,7 +525,7 @@ export function VendorsClient({ initialVendors, actor, orgSlug, eventId }: Vendo
           </>
         }
       >
-        <form id="crew-form" onSubmit={submitCrew} className="grid gap-4 sm:grid-cols-2" noValidate>
+        <form id="crew-form" onSubmit={submitCrew} className="grid grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
           <Field label="Nama lengkap" required className="sm:col-span-2">
             {(id) => (
               <input id={id} value={crewForm.fullName} onChange={(e) => setCrewForm({ ...crewForm, fullName: e.target.value })} className="input" autoFocus />

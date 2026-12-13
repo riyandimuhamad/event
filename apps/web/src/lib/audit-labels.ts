@@ -1,5 +1,10 @@
 const ACTION_LABELS: Record<string, string> = {
   'organization.created': 'membuat organisasi',
+  'organization.updated': 'memperbarui profil organisasi',
+  'member.added': 'menambah anggota tim',
+  'member.role_changed': 'mengubah peran anggota',
+  'member.removed': 'mengeluarkan anggota tim',
+  'member.password_reset': 'mengatur ulang kata sandi anggota',
   'event.created': 'membuat event',
   'event.updated': 'memperbarui detail event',
   'division.created': 'menambah divisi',
@@ -25,6 +30,9 @@ const ACTION_LABELS: Record<string, string> = {
   'inventory.created': 'menambah barang logistik',
   'inventory.stock_updated': 'mengubah stok',
   'inventory.picked_up': 'mencatat pengambilan perlengkapan',
+  'consumption.slot_created': 'membuat slot konsumsi',
+  'vendor_order.created': 'membuat pesanan vendor',
+  'vendor_order.status_changed': 'mengubah status pesanan vendor',
   'consumption.slot_closed': 'menutup slot konsumsi',
   'consumption.slot_reopened': 'membuka kembali slot konsumsi',
   'consumption.distributed': 'memberikan jatah konsumsi',
@@ -67,5 +75,5 @@ export function relativeTime(date: Date | string): string {
   if (diff < 3600) return `${Math.floor(diff / 60)} menit lalu`;
   if (diff < 86400) return `${Math.floor(diff / 3600)} jam lalu`;
   if (diff < 86400 * 7) return `${Math.floor(diff / 86400)} hari lalu`;
-  return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+  return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' });
 }

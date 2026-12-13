@@ -1,7 +1,30 @@
+import { Prisma } from '@prisma/client';
 import { prisma, withOrgScope } from '@eventops/db';
+import { MembershipService } from './membership.service';
 import { Actor, RbacGuard, VolunteerRegistrationStatus } from '@eventops/shared';
 import { AuditLogger } from '@/lib/audit/audit-logger';
 import { formatTime, jakartaDay } from '@/lib/format';
+
+type Tx = Prisma.TransactionClient;
+
+/**
+ * Reserves the next VOL-XXXX numbers for an event. Serialised with an advisory lock so concurrent
+ * registrations never collide, and based on the highest existing number so deletions never cause reuse.
+ */
+async function reserveVolunteerCodes(tx: Tx, eventId: string, count: number) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'volunteer-code:' + eventId}))`;
+  const rows = await tx.$queryRaw<Array<{ max: number | null }>>`
+    SELECT MAX(CAST(SUBSTRING(code FROM 5) AS INTEGER)) AS max
+    FROM volunteers WHERE event_id = ${eventId}::uuid AND code ~ '^VOL-[0-9]+$'`;
+  const start = Number(rows[0]?.max ?? 0) + 1;
+  return Array.from({ length: count }, (_, i) => `VOL-${String(start + i).padStart(4, '0')}`);
+}
+
+async function assertDivisionInEvent(tx: Tx | typeof prisma, eventId: string, divisionId?: string | null) {
+  if (!divisionId) return;
+  const division = await tx.division.findFirst({ where: { id: divisionId, eventId, deletedAt: null } });
+  if (!division) throw new Error('Divisi tidak ditemukan di event ini');
+}
 
 export class VolunteerService {
   public static async getVolunteers(
@@ -124,7 +147,7 @@ export class VolunteerService {
 
     // Rule B3: Volunteer yang REJECTED atau WITHDRAWN tidak boleh di-check-in
     if (vol.registrationStatus === 'REJECTED' || vol.registrationStatus === 'WITHDRAWN') {
-      const err = new Error('Relawan berstatus DITOLAK atau MENGUNDURKAN DIRI tidak dapat melakukan check-in.');
+      const err = new Error('Volunteer berstatus DITOLAK atau MENGUNDURKAN DIRI tidak dapat melakukan check-in.');
       (err as unknown as { code: string }).code = 'VOLUNTEER_STATUS_INVALID';
       throw err;
     }
@@ -150,7 +173,7 @@ export class VolunteerService {
         checkedInAt: existing.checkedInAt,
         volunteer: summary,
         shiftName: existing.shift.name,
-        message: `Relawan sudah check-in pada pukul ${formatTime(existing.checkedInAt)}.`,
+        message: `Volunteer sudah check-in pada pukul ${formatTime(existing.checkedInAt)}.`,
       };
     }
 
@@ -240,38 +263,35 @@ export class VolunteerService {
       throw new Error('FORBIDDEN');
     }
 
-    // Generate next unique volunteer code
-    const totalCount = await prisma.volunteer.count({
-      where: { eventId },
-    });
-    const code = `VOL-${(totalCount + 1).toString().padStart(4, '0')}`;
-
-    const created = await prisma.volunteer.create({
-      data: {
-        organizationId: actor.organizationId,
-        eventId,
-        code,
-        fullName: data.fullName,
-        email: data.email,
-        phone: data.phone,
-        shirtSize: data.shirtSize || 'L',
-        divisionId: data.divisionId,
-        registrationStatus: data.registrationStatus || 'APPROVED',
-      },
-      include: {
-        division: true,
-        shifts: { include: { shift: true } },
-      },
-    });
-
-    if (data.shiftId) {
-      await prisma.volunteerShift.create({
+    const created = await prisma.$transaction(async (tx) => {
+      await assertDivisionInEvent(tx, eventId, data.divisionId);
+      if (data.shiftId) {
+        const shift = await tx.shift.findFirst({ where: { id: data.shiftId, eventId } });
+        if (!shift) throw new Error('Shift tidak ditemukan di event ini');
+      }
+      const [code] = await reserveVolunteerCodes(tx, eventId, 1);
+      const userId = await MembershipService.linkAccountByEmail(tx, actor.organizationId, data.email);
+      const volunteer = await tx.volunteer.create({
         data: {
-          volunteerId: created.id,
-          shiftId: data.shiftId,
+          organizationId: actor.organizationId,
+          eventId,
+          code,
+          userId,
+          fullName: data.fullName.trim(),
+          email: data.email?.trim().toLowerCase() || null,
+          phone: data.phone || null,
+          shirtSize: data.shirtSize || null,
+          divisionId: data.divisionId || null,
+          registrationStatus: data.registrationStatus || 'APPROVED',
         },
+        include: { division: true, shifts: { include: { shift: true } } },
       });
-    }
+      if (data.shiftId) {
+        await tx.volunteerShift.create({ data: { volunteerId: volunteer.id, shiftId: data.shiftId } });
+      }
+      return volunteer;
+    });
+    const code = created.code;
 
     await AuditLogger.log({
       organizationId: actor.organizationId,
@@ -384,13 +404,27 @@ export class VolunteerService {
 
     if (!vol) throw new Error('NOT_FOUND');
 
+    await assertDivisionInEvent(prisma, vol.eventId, data.divisionId);
+
+    // Rule B5: shirt size is fixed once a shirt has been handed out.
+    if (data.shirtSize !== undefined && data.shirtSize !== vol.shirtSize) {
+      const shirtTaken = await prisma.inventoryDistribution.findFirst({
+        where: { recipientType: 'VOLUNTEER', recipientId: vol.id, status: 'TAKEN', inventoryItem: { category: 'SHIRT' } },
+      });
+      if (shirtTaken) throw new Error('Ukuran kaos tidak bisa diubah karena kaos sudah diambil');
+    }
+
+    const email = data.email !== undefined ? data.email?.trim().toLowerCase() || null : vol.email;
+    const userId = vol.userId ?? (await MembershipService.linkAccountByEmail(prisma, actor.organizationId, email));
+
     const updated = await prisma.volunteer.update({
       where: { id: vol.id },
       data: {
-        fullName: data.fullName ?? vol.fullName,
-        email: data.email !== undefined ? data.email : vol.email,
-        phone: data.phone !== undefined ? data.phone : vol.phone,
-        shirtSize: data.shirtSize ?? vol.shirtSize,
+        fullName: data.fullName?.trim() || vol.fullName,
+        email,
+        userId,
+        phone: data.phone !== undefined ? data.phone || null : vol.phone,
+        shirtSize: data.shirtSize !== undefined ? data.shirtSize || null : vol.shirtSize,
         divisionId: data.divisionId !== undefined ? data.divisionId : vol.divisionId,
         registrationStatus: data.registrationStatus ?? vol.registrationStatus,
       },
@@ -401,38 +435,23 @@ export class VolunteerService {
     });
 
     if (data.shiftId !== undefined) {
+      // Attendance history is never rewritten: only unattended assignments are moved or removed.
+      const pending = await prisma.volunteerShift.findFirst({ where: { volunteerId: vol.id, checkedInAt: null } });
       if (!data.shiftId) {
-        await prisma.volunteerShift.deleteMany({
-          where: { volunteerId: vol.id, checkedInAt: null },
-        });
+        if (pending) await prisma.volunteerShift.delete({ where: { id: pending.id } });
       } else {
-        const existingVS = await prisma.volunteerShift.findFirst({
-          where: { volunteerId: vol.id },
-        });
-        if (existingVS) {
-          await prisma.volunteerShift.update({
-            where: { id: existingVS.id },
-            data: { shiftId: data.shiftId },
-          });
-        } else {
-          await prisma.volunteerShift.create({
-            data: {
-              volunteerId: vol.id,
-              shiftId: data.shiftId,
-            },
-          });
+        const shift = await prisma.shift.findFirst({ where: { id: data.shiftId, eventId: vol.eventId } });
+        if (!shift) throw new Error('Shift tidak ditemukan di event ini');
+        const already = await prisma.volunteerShift.findFirst({ where: { volunteerId: vol.id, shiftId: data.shiftId } });
+        if (!already) {
+          if (pending) {
+            await prisma.volunteerShift.update({ where: { id: pending.id }, data: { shiftId: data.shiftId } });
+          } else {
+            await prisma.volunteerShift.create({ data: { volunteerId: vol.id, shiftId: data.shiftId } });
+          }
         }
       }
     }
-
-    // Refetch updated volunteer with latest shifts
-    const finalVol = await prisma.volunteer.findUnique({
-      where: { id: vol.id },
-      include: {
-        division: true,
-        shifts: { include: { shift: true } },
-      },
-    });
 
     await AuditLogger.log({
       organizationId: actor.organizationId,
@@ -445,7 +464,10 @@ export class VolunteerService {
       after: { fullName: updated.fullName, shirtSize: updated.shirtSize, divisionId: updated.divisionId, status: updated.registrationStatus },
     });
 
-    return finalVol || updated;
+    return prisma.volunteer.findUniqueOrThrow({
+      where: { id: vol.id },
+      include: { division: true, shifts: { include: { shift: true } } },
+    });
   }
 
   public static async deleteVolunteer(actor: Actor, volunteerId: string) {
@@ -495,38 +517,37 @@ export class VolunteerService {
     }
 
     if (!items || items.length === 0) {
-      throw new Error('Data relawan untuk diimpor tidak boleh kosong');
+      throw new Error('Data volunteer untuk diimpor tidak boleh kosong');
     }
 
-    const startCount = await prisma.volunteer.count({
-      where: { eventId },
-    });
-
-    const createdList = [];
-
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      const code = `VOL-${(startCount + i + 1).toString().padStart(4, '0')}`;
-
-      const vol = await prisma.volunteer.create({
-        data: {
-          organizationId: actor.organizationId,
-          eventId,
-          code,
-          fullName: item.fullName,
-          email: item.email || null,
-          phone: item.phone || null,
-          shirtSize: item.shirtSize || 'L',
-          divisionId: item.divisionId || null,
-          registrationStatus: item.registrationStatus || 'PENDING',
-          notes: item.notes || null,
-        },
-        include: {
-          division: true,
-        },
-      });
-      createdList.push(vol);
-    }
+    const createdList = await prisma.$transaction(async (tx) => {
+      for (const item of items) await assertDivisionInEvent(tx, eventId, item.divisionId);
+      const codes = await reserveVolunteerCodes(tx, eventId, items.length);
+      const list = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const userId = await MembershipService.linkAccountByEmail(tx, actor.organizationId, item.email);
+        list.push(
+          await tx.volunteer.create({
+            data: {
+              organizationId: actor.organizationId,
+              eventId,
+              code: codes[i],
+              userId,
+              fullName: item.fullName.trim(),
+              email: item.email?.trim().toLowerCase() || null,
+              phone: item.phone || null,
+              shirtSize: item.shirtSize || null,
+              divisionId: item.divisionId || null,
+              registrationStatus: item.registrationStatus || 'PENDING',
+              notes: item.notes || null,
+            },
+            include: { division: true },
+          })
+        );
+      }
+      return list;
+    }, { timeout: 60_000 });
 
     await AuditLogger.log({
       organizationId: actor.organizationId,
