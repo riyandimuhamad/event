@@ -36,3 +36,17 @@ export function jsonError(
     { status }
   );
 }
+
+const KNOWN_ERRORS: Record<string, { status: number; message: string }> = {
+  UNAUTHORIZED: { status: 401, message: 'Sesi Anda berakhir. Silakan masuk kembali.' },
+  FORBIDDEN: { status: 403, message: 'Anda tidak memiliki akses untuk aksi ini.' },
+  NOT_FOUND: { status: 404, message: 'Data tidak ditemukan.' },
+};
+
+/** Maps service error codes to HTTP responses; anything else is treated as a business-rule failure. */
+export function apiError(err: unknown, fallback: string, status = 400) {
+  const message = (err as Error)?.message || '';
+  const known = KNOWN_ERRORS[message];
+  if (known) return jsonError(message, known.message, known.status);
+  return jsonError('BUSINESS_RULE', message || fallback, status);
+}

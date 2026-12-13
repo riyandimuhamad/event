@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { getCurrentActor } from '@/lib/auth/session';
 import { CommitteeService } from '@/server/services/committee.service';
-import { jsonSuccess, jsonError } from '@/lib/api-response';
+import { jsonSuccess, jsonError, apiError } from '@/lib/api-response';
 
 export async function DELETE(
   req: NextRequest,
@@ -9,7 +9,7 @@ export async function DELETE(
 ) {
   try {
     const { searchParams } = new URL(req.url);
-    const orgSlug = searchParams.get('orgSlug') || 'nusantara-creative';
+    const orgSlug = searchParams.get('orgSlug') || '';
     const eventId = searchParams.get('eventId');
 
     const actor = await getCurrentActor(orgSlug, eventId || undefined);
@@ -17,11 +17,12 @@ export async function DELETE(
 
     return jsonSuccess({ message: 'Panitia berhasil dihapus', member: deleted });
   } catch (err: unknown) {
+    if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
     if (error.message === 'FORBIDDEN') {
       return jsonError('FORBIDDEN', 'Hanya Manajer Acara atau Pemilik yang dapat menghapus panitia', 403);
     }
-    return jsonError('INTERNAL_ERROR', error.message || 'Gagal menghapus panitia', 400);
+    return apiError(err, 'Gagal menghapus panitia', 400);
   }
 }
 
@@ -31,7 +32,7 @@ export async function PATCH(
 ) {
   try {
     const { searchParams } = new URL(req.url);
-    const orgSlug = searchParams.get('orgSlug') || 'nusantara-creative';
+    const orgSlug = searchParams.get('orgSlug') || '';
     const eventId = searchParams.get('eventId');
 
     const actor = await getCurrentActor(orgSlug, eventId || undefined);
@@ -47,10 +48,11 @@ export async function PATCH(
 
     return jsonSuccess(updated);
   } catch (err: unknown) {
+    if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
     if (error.message === 'FORBIDDEN') {
       return jsonError('FORBIDDEN', 'Hanya Manajer Acara atau Pemilik yang dapat mengedit hak akses panitia', 403);
     }
-    return jsonError('INTERNAL_ERROR', error.message || 'Gagal merubah data panitia', 400);
+    return apiError(err, 'Gagal merubah data panitia', 400);
   }
 }

@@ -2,12 +2,12 @@ import { NextRequest } from 'next/server';
 import { getCurrentActor } from '@/lib/auth/session';
 import { ConsumptionService } from '@/server/services/consumption.service';
 import { DistributeConsumptionSchema } from '@eventops/shared';
-import { jsonSuccess, jsonError } from '@/lib/api-response';
+import { jsonSuccess, jsonError, apiError } from '@/lib/api-response';
 
 export async function POST(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const orgSlug = searchParams.get('orgSlug') || 'nusantara-creative';
+    const orgSlug = searchParams.get('orgSlug') || '';
     const eventId = searchParams.get('eventId');
 
     const actor = await getCurrentActor(orgSlug, eventId || undefined);
@@ -30,6 +30,7 @@ export async function POST(req: NextRequest) {
 
     return jsonSuccess(result, 201);
   } catch (err: unknown) {
+    if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error & { code?: string };
     if (error.message === 'FORBIDDEN') {
       return jsonError('FORBIDDEN', 'Hanya petugas konsumsi yang berwenang mendistribusikan konsumsi', 403);

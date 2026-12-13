@@ -2,9 +2,10 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, Truck, Phone, Mail, FileText, Users, Trash2, X, AlertCircle, UserPlus } from 'lucide-react';
+import { Plus, Truck, Phone, Mail, Trash2, UserPlus, ChevronDown } from 'lucide-react';
 import { Actor } from '@eventops/shared';
-import { t } from '@/lib/i18n';
+import { Badge, Button, Card, EmptyState, Field, Modal, PageHeader, apiRequest, formatRupiah, cn } from '@/components/ui/kit';
+import { useToast } from '@/components/ui/Toast';
 
 interface VendorCrewData {
   id: string;
@@ -39,427 +40,349 @@ interface VendorsClientProps {
   eventId: string;
 }
 
-export function VendorsClient({
-  initialVendors,
-  actor,
-  orgSlug,
-  eventId,
-}: VendorsClientProps) {
+const CATEGORIES: Record<string, string> = {
+  SOUND: 'Sound system',
+  LIGHTING: 'Lighting',
+  CATERING: 'Katering',
+  EQUIPMENT: 'Panggung & tenda',
+  SECURITY: 'Keamanan',
+  MEDIA: 'Dokumentasi',
+  OTHER: 'Lainnya',
+};
+
+const ORDER_STATUS: Record<string, { label: string; tone: 'neutral' | 'info' | 'success' | 'warning' }> = {
+  DRAFT: { label: 'Draft', tone: 'neutral' },
+  ORDERED: { label: 'Dipesan', tone: 'info' },
+  CONFIRMED: { label: 'Dikonfirmasi', tone: 'info' },
+  DELIVERED: { label: 'Terkirim', tone: 'success' },
+  PAID: { label: 'Lunas', tone: 'success' },
+  CANCELLED: { label: 'Batal', tone: 'warning' },
+};
+
+export function VendorsClient({ initialVendors, actor, orgSlug, eventId }: VendorsClientProps) {
   const router = useRouter();
-  const [vendors, setVendors] = useState<VendorData[]>(initialVendors);
-
-  // Vendor modal state
-  const [isVendorModalOpen, setIsVendorModalOpen] = useState(false);
-  const [vendorName, setVendorName] = useState('');
-  const [vendorCategory, setVendorCategory] = useState('SOUND');
-  const [contactName, setContactName] = useState('');
-  const [contactPhone, setContactPhone] = useState('');
-  const [contactEmail, setContactEmail] = useState('');
-
-  // Crew modal state
-  const [isCrewModalOpen, setIsCrewModalOpen] = useState(false);
-  const [selectedVendorForCrew, setSelectedVendorForCrew] = useState<VendorData | null>(null);
-  const [crewName, setCrewName] = useState('');
-  const [crewRole, setCrewRole] = useState('');
-  const [crewPhone, setCrewPhone] = useState('');
-
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
+  const toast = useToast();
+  const qs = `orgSlug=${orgSlug}&eventId=${eventId}`;
   const canManage = actor.orgRole === 'OWNER' || actor.eventRole === 'EVENT_MANAGER';
 
-  const handleCreateVendor = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSubmitting(true);
-    setErrorMessage(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [vendorOpen, setVendorOpen] = useState(false);
+  const [vendorForm, setVendorForm] = useState({ name: '', category: 'SOUND', contactName: '', contactPhone: '', contactEmail: '' });
+  const [crewFor, setCrewFor] = useState<VendorData | null>(null);
+  const [crewForm, setCrewForm] = useState({ fullName: '', role: '', phone: '' });
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
+  const vendors = initialVendors;
+
+  const submitVendor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!vendorForm.name.trim() || !vendorForm.contactName.trim()) return setError('Nama vendor dan nama PIC wajib diisi');
+    setSaving(true);
     try {
-      const res = await fetch(`/api/v1/vendors?orgSlug=${orgSlug}&eventId=${eventId}`, {
+      await apiRequest(`/api/v1/vendors?${qs}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: vendorName,
-          category: vendorCategory,
-          contactName,
-          contactPhone: contactPhone || undefined,
-          contactEmail: contactEmail || undefined,
+          ...vendorForm,
+          contactPhone: vendorForm.contactPhone || undefined,
+          contactEmail: vendorForm.contactEmail || undefined,
         }),
       });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || 'Gagal menambah vendor');
-
-      setIsVendorModalOpen(false);
-      setVendorName('');
-      setContactName('');
-      setContactPhone('');
-      setContactEmail('');
+      toast.success('Vendor ditambahkan', vendorForm.name);
+      setVendorOpen(false);
       router.refresh();
-
-      setVendors((prev) => [...prev, { ...json.data, orders: [], crews: [] }]);
-    } catch (err: unknown) {
-      setErrorMessage((err as Error).message);
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
-      setIsSubmitting(false);
+      setSaving(false);
     }
   };
 
-  const handleCreateCrew = async (e: React.FormEvent) => {
+  const submitCrew = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedVendorForCrew) return;
-
-    setIsSubmitting(true);
-    setErrorMessage(null);
-
+    if (!crewFor) return;
+    setError(null);
+    if (!crewForm.fullName.trim() || !crewForm.role.trim()) return setError('Nama dan peran kru wajib diisi');
+    setSaving(true);
     try {
-      const res = await fetch(`/api/v1/vendors/${selectedVendorForCrew.id}/crews?orgSlug=${orgSlug}&eventId=${eventId}`, {
+      await apiRequest(`/api/v1/vendors/${crewFor.id}/crews?${qs}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: crewName,
-          role: crewRole,
-          phone: crewPhone || undefined,
-        }),
+        body: JSON.stringify({ ...crewForm, phone: crewForm.phone || undefined }),
       });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || 'Gagal menambah kru vendor');
-
-      setIsCrewModalOpen(false);
-      setCrewName('');
-      setCrewRole('');
-      setCrewPhone('');
+      toast.success('Kru ditambahkan', `${crewForm.fullName} · ${crewFor.name}`);
+      setExpanded(crewFor.id);
+      setCrewFor(null);
       router.refresh();
-
-      setVendors((prev) =>
-        prev.map((v) =>
-          v.id === selectedVendorForCrew.id
-            ? { ...v, crews: [...v.crews, json.data] }
-            : v
-        )
-      );
-    } catch (err: unknown) {
-      setErrorMessage((err as Error).message);
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
-      setIsSubmitting(false);
+      setSaving(false);
     }
   };
 
-  const handleDeleteVendor = async (vendor: VendorData) => {
-    if (!confirm(`Hapus vendor ${vendor.name}? Semua pesanan dan data kru terkait akan terhapus.`)) return;
-
+  const removeVendor = async (v: VendorData) => {
+    const ok = await toast.confirm({
+      title: `Hapus vendor ${v.name}?`,
+      message: 'Data kru dan pesanan vendor ini ikut terhapus.',
+      confirmLabel: 'Hapus vendor',
+      tone: 'danger',
+    });
+    if (!ok) return;
     try {
-      const res = await fetch(`/api/v1/vendors/${vendor.id}?orgSlug=${orgSlug}&eventId=${eventId}`, {
-        method: 'DELETE',
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || 'Gagal menghapus vendor');
-
-      setVendors((prev) => prev.filter((v) => v.id !== vendor.id));
+      await apiRequest(`/api/v1/vendors/${v.id}?${qs}`, { method: 'DELETE' });
+      toast.success('Vendor dihapus');
       router.refresh();
-    } catch (err: unknown) {
-      alert((err as Error).message);
+    } catch (err) {
+      toast.error('Gagal menghapus vendor', (err as Error).message);
     }
   };
+
+  const totalCrew = vendors.reduce((a, v) => a + v.crews.length, 0);
 
   return (
     <div className="space-y-6">
-      {/* Title & Add Button */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-text">{t('nav.vendors')}</h1>
-          <p className="text-text-muted text-sm mt-0.5">
-            Mitra vendor eksternal, pesanan logistik, dan daftar kru lapangan ({vendors.length} vendor)
-          </p>
-        </div>
+      <PageHeader
+        title="Vendor & kru"
+        description={`${vendors.length} vendor · ${totalCrew} kru lapangan terdaftar untuk event ini.`}
+        actions={
+          canManage && (
+            <Button
+              variant="primary"
+              icon={<Plus className="w-4 h-4" />}
+              onClick={() => {
+                setVendorForm({ name: '', category: 'SOUND', contactName: '', contactPhone: '', contactEmail: '' });
+                setError(null);
+                setVendorOpen(true);
+              }}
+            >
+              Tambah vendor
+            </Button>
+          )
+        }
+      />
 
-        {canManage && (
-          <button
-            onClick={() => setIsVendorModalOpen(true)}
-            className="px-4 py-2.5 bg-accent hover:bg-accent-hover text-white text-xs font-bold rounded-xl flex items-center gap-2 shadow-sm transition-all"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Tambah Vendor Baru</span>
-          </button>
-        )}
-      </div>
-
-      {/* Grid of Vendor Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        {vendors.map((v) => (
-          <div
-            key={v.id}
-            className="bg-surface border border-border rounded-2xl p-5 shadow-sm space-y-4 hover:border-accent/40 transition-colors flex flex-col justify-between"
-          >
-            <div>
-              <div className="flex items-start justify-between">
-                <div>
-                  <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-surface-muted text-text-muted border border-border">
-                    {v.category}
-                  </span>
-                  <h2 className="text-lg font-bold text-text mt-1.5">{v.name}</h2>
-                </div>
-                <div className="flex items-center gap-1">
-                  <div className="w-8 h-8 rounded-lg bg-accent-subtle text-accent border border-accent/20 flex items-center justify-center">
-                    <Truck className="w-4 h-4" />
-                  </div>
-                  {canManage && (
+      <Card className="overflow-hidden">
+        {vendors.length === 0 ? (
+          <EmptyState
+            icon={<Truck className="w-5 h-5" />}
+            title="Belum ada vendor"
+            description="Catat vendor sound, katering, panggung, dan keamanan beserta kru lapangannya."
+          />
+        ) : (
+          <ul className="divide-y divide-border">
+            {vendors.map((v) => {
+              const open = expanded === v.id;
+              const orderTotal = v.orders.reduce((a, o) => a + Number(o.amount), 0);
+              return (
+                <li key={v.id}>
+                  <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center">
                     <button
-                      onClick={() => handleDeleteVendor(v)}
-                      title="Hapus Vendor"
-                      className="p-1.5 text-text-muted hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors ml-1"
+                      type="button"
+                      onClick={() => setExpanded(open ? null : v.id)}
+                      aria-expanded={open}
+                      className="flex min-w-0 flex-1 items-start gap-3 text-left"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <ChevronDown className={cn('mt-0.5 w-4 h-4 text-text-subtle transition-transform flex-shrink-0', open && 'rotate-180')} />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium">{v.name}</span>
+                          <Badge>{CATEGORIES[v.category] || v.category}</Badge>
+                        </div>
+                        <p className="mt-0.5 text-xs text-text-muted">
+                          PIC {v.contactName}
+                          {v.contactPhone && ` · ${v.contactPhone}`}
+                        </p>
+                      </div>
                     </button>
+                    <div className="flex items-center gap-4 pl-7 sm:pl-0 text-[13px]">
+                      <span className="text-text-muted">
+                        <span className="font-medium text-text tabular-nums">{v.crews.length}</span> kru
+                      </span>
+                      <span className="text-text-muted">
+                        <span className="font-medium text-text tabular-nums">{v.orders.length}</span> pesanan
+                        {orderTotal > 0 && <span> · {formatRupiah(orderTotal)}</span>}
+                      </span>
+                      {canManage && (
+                        <div className="flex gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={<UserPlus className="w-3.5 h-3.5" />}
+                            onClick={() => {
+                              setCrewForm({ fullName: '', role: '', phone: '' });
+                              setError(null);
+                              setCrewFor(v);
+                            }}
+                          >
+                            Kru
+                          </Button>
+                          <Button size="sm" variant="ghost" aria-label={`Hapus ${v.name}`} onClick={() => removeVendor(v)}>
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {open && (
+                    <div className="grid gap-4 border-t border-border-subtle bg-surface-muted/40 px-4 py-4 sm:pl-11 lg:grid-cols-3">
+                      <div>
+                        <p className="text-xs font-medium text-text-muted">Kontak</p>
+                        <ul className="mt-2 space-y-1 text-[13px]">
+                          <li>{v.contactName}</li>
+                          {v.contactPhone && (
+                            <li className="flex items-center gap-1.5 text-text-muted">
+                              <Phone className="w-3 h-3" />
+                              {v.contactPhone}
+                            </li>
+                          )}
+                          {v.contactEmail && (
+                            <li className="flex items-center gap-1.5 text-text-muted">
+                              <Mail className="w-3 h-3" />
+                              {v.contactEmail}
+                            </li>
+                          )}
+                        </ul>
+                      </div>
+                      <div>
+                        <p className="text-xs font-medium text-text-muted">Kru lapangan</p>
+                        {v.crews.length === 0 ? (
+                          <p className="mt-2 text-[13px] text-text-subtle">Belum ada kru.</p>
+                        ) : (
+                          <ul className="mt-2 space-y-1.5 text-[13px]">
+                            {v.crews.map((c) => (
+                              <li key={c.id}>
+                                <span>{c.fullName}</span>
+                                <span className="text-text-muted"> · {c.role}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                      <div>
+                        <p className="text-xs font-medium text-text-muted">Pesanan</p>
+                        {v.orders.length === 0 ? (
+                          <p className="mt-2 text-[13px] text-text-subtle">Belum ada pesanan untuk event ini.</p>
+                        ) : (
+                          <ul className="mt-2 space-y-1.5 text-[13px]">
+                            {v.orders.map((o) => (
+                              <li key={o.id} className="flex items-start justify-between gap-2">
+                                <span className="min-w-0">
+                                  {o.description}
+                                  <span className="block text-xs text-text-muted">{formatRupiah(Number(o.amount))}</span>
+                                </span>
+                                <Badge tone={ORDER_STATUS[o.status]?.tone || 'neutral'}>{ORDER_STATUS[o.status]?.label || o.status}</Badge>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
                   )}
-                </div>
-              </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
 
-              <div className="text-xs text-text-muted space-y-1 mt-3">
-                <div>
-                  PIC / Kontak: <strong className="text-text">{v.contactName}</strong>
-                </div>
-                {v.contactPhone && (
-                  <div className="flex items-center gap-1.5">
-                    <Phone className="w-3 h-3 text-text-muted" />
-                    <span>{v.contactPhone}</span>
-                  </div>
-                )}
-                {v.contactEmail && (
-                  <div className="flex items-center gap-1.5">
-                    <Mail className="w-3 h-3 text-text-muted" />
-                    <span>{v.contactEmail}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="pt-3 border-t border-border space-y-2">
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="bg-surface-muted p-2 rounded-xl border border-border">
-                  <span className="text-text-muted block flex items-center gap-1">
-                    <FileText className="w-3.5 h-3.5 text-accent" />
-                    Pesanan Aktif:
-                  </span>
-                  <span className="font-bold text-text mt-0.5 block">
-                    {v.orders?.length || 0} order
-                  </span>
-                </div>
-                <div className="bg-surface-muted p-2 rounded-xl border border-border">
-                  <span className="text-text-muted block flex items-center gap-1">
-                    <Users className="w-3.5 h-3.5 text-accent" />
-                    Kru Terdaftar:
-                  </span>
-                  <span className="font-bold text-text mt-0.5 block">
-                    {v.crews?.length || 0} orang
-                  </span>
-                </div>
-              </div>
-
-              {canManage && (
-                <button
-                  onClick={() => {
-                    setSelectedVendorForCrew(v);
-                    setIsCrewModalOpen(true);
-                  }}
-                  className="w-full py-1.5 bg-surface-muted hover:bg-border text-text text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 border border-border transition-colors"
-                >
-                  <UserPlus className="w-3.5 h-3.5 text-accent" />
-                  <span>Daftarkan Kru Vendor</span>
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Modal Tambah Vendor */}
-      {isVendorModalOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-2xl max-w-md w-full p-6 shadow-xl border border-border space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="text-base font-bold text-text">Tambah Vendor Baru</h3>
-              <button
-                onClick={() => setIsVendorModalOpen(false)}
-                className="text-text-muted hover:text-text p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {errorMessage && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                <span>{errorMessage}</span>
-              </div>
+      <Modal
+        open={vendorOpen}
+        onClose={() => setVendorOpen(false)}
+        title="Tambah vendor"
+        footer={
+          <>
+            <Button onClick={() => setVendorOpen(false)}>Batal</Button>
+            <Button variant="primary" type="submit" form="vendor-form" loading={saving}>
+              Simpan
+            </Button>
+          </>
+        }
+      >
+        <form id="vendor-form" onSubmit={submitVendor} className="grid gap-4 sm:grid-cols-2" noValidate>
+          <Field label="Nama vendor" required className="sm:col-span-2">
+            {(id) => (
+              <input id={id} value={vendorForm.name} onChange={(e) => setVendorForm({ ...vendorForm, name: e.target.value })} className="input" autoFocus />
             )}
-
-            <form onSubmit={handleCreateVendor} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-text mb-1">Nama Perusahaan / Vendor *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Contoh: CV Berkah Sound Production"
-                  value={vendorName}
-                  onChange={(e) => setVendorName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Kategori Layanan *</label>
-                <select
-                  value={vendorCategory}
-                  onChange={(e) => setVendorCategory(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                >
-                  <option value="SOUND">Sound System & Audio</option>
-                  <option value="LIGHTING">Lighting & Tata Cahaya</option>
-                  <option value="CATERING">Katering & F&B</option>
-                  <option value="EQUIPMENT">Rigging, Tenda & Panggung</option>
-                  <option value="SECURITY">Keamanan & Garda Lapangan</option>
-                  <option value="MEDIA">Dokumentasi & Live Broadcast</option>
-                  <option value="OTHER">Lainnya</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Nama Kontak Person (PIC) *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Contoh: Hendra Gunawan"
-                  value={contactName}
-                  onChange={(e) => setContactName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-text mb-1">Nomor Telepon / WA</label>
-                  <input
-                    type="tel"
-                    placeholder="081288991122"
-                    value={contactPhone}
-                    onChange={(e) => setContactPhone(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-text mb-1">Email</label>
-                  <input
-                    type="email"
-                    placeholder="vendor@mail.com"
-                    value={contactEmail}
-                    onChange={(e) => setContactEmail(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setIsVendorModalOpen(false)}
-                  className="px-4 py-2 bg-surface-muted hover:bg-border text-text font-semibold rounded-xl"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="px-4 py-2 bg-accent hover:bg-accent-hover text-white font-bold rounded-xl disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Menyimpan...' : 'Simpan Vendor'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Tambah Kru Vendor */}
-      {isCrewModalOpen && selectedVendorForCrew && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-2xl max-w-md w-full p-6 shadow-xl border border-border space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <div>
-                <h3 className="text-base font-bold text-text">Daftarkan Kru Lapangan</h3>
-                <p className="text-text-muted text-xs">Untuk {selectedVendorForCrew.name}</p>
-              </div>
-              <button
-                onClick={() => setIsCrewModalOpen(false)}
-                className="text-text-muted hover:text-text p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {errorMessage && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                <span>{errorMessage}</span>
-              </div>
+          </Field>
+          <Field label="Kategori">
+            {(id) => (
+              <select id={id} value={vendorForm.category} onChange={(e) => setVendorForm({ ...vendorForm, category: e.target.value })} className="input">
+                {Object.entries(CATEGORIES).map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
             )}
+          </Field>
+          <Field label="Nama PIC" required>
+            {(id) => (
+              <input id={id} value={vendorForm.contactName} onChange={(e) => setVendorForm({ ...vendorForm, contactName: e.target.value })} className="input" />
+            )}
+          </Field>
+          <Field label="Telepon PIC">
+            {(id) => (
+              <input id={id} type="tel" value={vendorForm.contactPhone} onChange={(e) => setVendorForm({ ...vendorForm, contactPhone: e.target.value })} className="input" />
+            )}
+          </Field>
+          <Field label="Email PIC">
+            {(id) => (
+              <input id={id} type="email" value={vendorForm.contactEmail} onChange={(e) => setVendorForm({ ...vendorForm, contactEmail: e.target.value })} className="input" />
+            )}
+          </Field>
+          {error && (
+            <p className="sm:col-span-2 rounded-lg bg-danger-subtle px-3 py-2 text-[13px] text-danger" role="alert">
+              {error}
+            </p>
+          )}
+        </form>
+      </Modal>
 
-            <form onSubmit={handleCreateCrew} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-text mb-1">Nama Lengkap Kru *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Contoh: Dani Suhendra"
-                  value={crewName}
-                  onChange={(e) => setCrewName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Peran / Tugas *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Contoh: Teknisi Kabel & Sound Engineer"
-                  value={crewRole}
-                  onChange={(e) => setCrewRole(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Nomor Handphone</label>
-                <input
-                  type="tel"
-                  placeholder="087700001001"
-                  value={crewPhone}
-                  onChange={(e) => setCrewPhone(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setIsCrewModalOpen(false)}
-                  className="px-4 py-2 bg-surface-muted hover:bg-border text-text font-semibold rounded-xl"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="px-4 py-2 bg-accent hover:bg-accent-hover text-white font-bold rounded-xl disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Mendaftarkan...' : 'Daftarkan Kru'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <Modal
+        open={!!crewFor}
+        onClose={() => setCrewFor(null)}
+        title="Tambah kru"
+        description={crewFor ? `Kru lapangan dari ${crewFor.name}` : undefined}
+        footer={
+          <>
+            <Button onClick={() => setCrewFor(null)}>Batal</Button>
+            <Button variant="primary" type="submit" form="crew-form" loading={saving}>
+              Simpan
+            </Button>
+          </>
+        }
+      >
+        <form id="crew-form" onSubmit={submitCrew} className="grid gap-4 sm:grid-cols-2" noValidate>
+          <Field label="Nama lengkap" required className="sm:col-span-2">
+            {(id) => (
+              <input id={id} value={crewForm.fullName} onChange={(e) => setCrewForm({ ...crewForm, fullName: e.target.value })} className="input" autoFocus />
+            )}
+          </Field>
+          <Field label="Peran" required>
+            {(id) => (
+              <input
+                id={id}
+                value={crewForm.role}
+                onChange={(e) => setCrewForm({ ...crewForm, role: e.target.value })}
+                className="input"
+                placeholder="Operator audio"
+              />
+            )}
+          </Field>
+          <Field label="Telepon">
+            {(id) => (
+              <input id={id} type="tel" value={crewForm.phone} onChange={(e) => setCrewForm({ ...crewForm, phone: e.target.value })} className="input" />
+            )}
+          </Field>
+          {error && (
+            <p className="sm:col-span-2 rounded-lg bg-danger-subtle px-3 py-2 text-[13px] text-danger" role="alert">
+              {error}
+            </p>
+          )}
+        </form>
+      </Modal>
     </div>
   );
 }

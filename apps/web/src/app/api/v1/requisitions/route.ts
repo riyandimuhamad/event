@@ -2,12 +2,12 @@ import { NextRequest } from 'next/server';
 import { getCurrentActor } from '@/lib/auth/session';
 import { RequisitionService } from '@/server/services/requisition.service';
 import { CreateRequisitionSchema } from '@eventops/shared';
-import { jsonSuccess, jsonError } from '@/lib/api-response';
+import { jsonSuccess, jsonError, apiError } from '@/lib/api-response';
 
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const orgSlug = searchParams.get('orgSlug') || 'nusantara-creative';
+    const orgSlug = searchParams.get('orgSlug') || '';
     const eventId = searchParams.get('eventId');
     const type = (searchParams.get('type') || 'all') as 'incoming' | 'outgoing' | 'all';
 
@@ -19,15 +19,16 @@ export async function GET(req: NextRequest) {
     const requisitions = await RequisitionService.getRequisitions(actor, eventId, type);
     return jsonSuccess(requisitions);
   } catch (err: unknown) {
+    if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
-    return jsonError('INTERNAL_ERROR', error.message || 'Terjadi kesalahan sistem', 500);
+    return apiError(err, 'Terjadi kesalahan sistem', 500);
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const orgSlug = searchParams.get('orgSlug') || 'nusantara-creative';
+    const orgSlug = searchParams.get('orgSlug') || '';
     const eventId = searchParams.get('eventId');
 
     if (!eventId) {
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
 
     const parsed = CreateRequisitionSchema.safeParse(body);
     if (!parsed.success) {
-      return jsonError('VALIDATION_ERROR', 'Input tidak valid', 422, {
+      return jsonError('VALIDATION_ERROR', parsed.error.issues[0]?.message || 'Input tidak valid', 422, {
         errors: parsed.error.flatten(),
       });
     }
@@ -57,6 +58,7 @@ export async function POST(req: NextRequest) {
 
     return jsonSuccess(created, 201);
   } catch (err: unknown) {
+    if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error & { code?: string };
     if (error.message === 'FORBIDDEN') {
       return jsonError('FORBIDDEN', 'Anda tidak memiliki hak akses untuk tindakan ini', 403);

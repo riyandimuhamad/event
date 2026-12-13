@@ -78,6 +78,18 @@ export class TalentService {
       throw new Error('FORBIDDEN');
     }
 
+    const talent = await prisma.talent.findFirst({
+      where: { id: talentId, eventId, event: { organizationId: actor.organizationId } },
+    });
+    if (!talent) throw new Error('NOT_FOUND');
+    // Rule B10: cancelled talents cannot be scheduled.
+    if (talent.contractStatus === 'CANCELLED') {
+      throw new Error('Talent dengan kontrak dibatalkan tidak bisa dijadwalkan');
+    }
+    if (!(data.endsAt > data.startsAt)) {
+      throw new Error('Waktu selesai harus setelah waktu mulai');
+    }
+
     const created = await prisma.talentShow.create({
       data: {
         talentId,
@@ -99,6 +111,34 @@ export class TalentService {
     });
 
     return created;
+  }
+
+  public static async updateContractStatus(
+    actor: Actor,
+    eventId: string,
+    talentId: string,
+    contractStatus: 'DRAFT' | 'SIGNED' | 'CANCELLED'
+  ) {
+    if (!RbacGuard.can(actor, 'write', 'talent', { organizationId: actor.organizationId, eventId })) {
+      throw new Error('FORBIDDEN');
+    }
+    const talent = await prisma.talent.findFirst({ where: { id: talentId, eventId } });
+    if (!talent) throw new Error('NOT_FOUND');
+
+    const updated = await prisma.talent.update({ where: { id: talent.id }, data: { contractStatus } });
+
+    await AuditLogger.log({
+      organizationId: actor.organizationId,
+      eventId,
+      actorId: actor.userId,
+      action: 'talent.updated',
+      entityType: 'Talent',
+      entityId: talent.id,
+      before: { contractStatus: talent.contractStatus },
+      after: { name: talent.name, contractStatus },
+    });
+
+    return updated;
   }
 
   public static async deleteTalent(actor: Actor, eventId: string, talentId: string) {

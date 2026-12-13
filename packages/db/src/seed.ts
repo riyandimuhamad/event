@@ -1,4 +1,7 @@
 import { PrismaClient } from '@prisma/client';
+import { hashPassword } from './password';
+
+const DEMO_PASSWORD = 'demo1234';
 
 const prisma = new PrismaClient();
 
@@ -54,7 +57,7 @@ async function main() {
   const userOwner = await prisma.user.create({
     data: {
       email: 'owner@eventops.local',
-      fullName: 'Bambang Riyandi (EO Owner)',
+      fullName: 'Bambang Riyandi',
       phone: '081200000001',
     },
   });
@@ -62,7 +65,7 @@ async function main() {
   const userEventManager = await prisma.user.create({
     data: {
       email: 'eventmanager@eventops.local',
-      fullName: 'Siti Rahma (Event Manager)',
+      fullName: 'Siti Rahma',
       phone: '081200000002',
     },
   });
@@ -70,7 +73,7 @@ async function main() {
   const userHeadAcara = await prisma.user.create({
     data: {
       email: 'head.acara@eventops.local',
-      fullName: 'Ahmad Faisal (Head Acara)',
+      fullName: 'Ahmad Faisal',
       phone: '081200000003',
     },
   });
@@ -78,7 +81,7 @@ async function main() {
   const userHeadLogistik = await prisma.user.create({
     data: {
       email: 'head.logistik@eventops.local',
-      fullName: 'Dewi Lestari (Head Logistik)',
+      fullName: 'Dewi Lestari',
       phone: '081200000004',
     },
   });
@@ -86,7 +89,7 @@ async function main() {
   const userHeadKonsumsi = await prisma.user.create({
     data: {
       email: 'head.konsumsi@eventops.local',
-      fullName: 'Rian Pratama (Head Konsumsi)',
+      fullName: 'Rian Pratama',
       phone: '081200000005',
     },
   });
@@ -94,7 +97,7 @@ async function main() {
   const userCommittee = await prisma.user.create({
     data: {
       email: 'committee@eventops.local',
-      fullName: 'Doni Firmansyah (Committee Acara)',
+      fullName: 'Doni Firmansyah',
       phone: '081200000006',
     },
   });
@@ -102,7 +105,7 @@ async function main() {
   const userVolunteer = await prisma.user.create({
     data: {
       email: 'volunteer@eventops.local',
-      fullName: 'Anisa Putri (Volunteer)',
+      fullName: 'Anisa Putri',
       phone: '081200000007',
     },
   });
@@ -110,7 +113,7 @@ async function main() {
   const userTalentMgr = await prisma.user.create({
     data: {
       email: 'talentmgr@eventops.local',
-      fullName: 'Gilang Ramadhan (Talent Manager)',
+      fullName: 'Gilang Ramadhan',
       phone: '081200000008',
     },
   });
@@ -118,7 +121,7 @@ async function main() {
   const userSponsorRep = await prisma.user.create({
     data: {
       email: 'sponsorrep@eventops.local',
-      fullName: 'Maya Safira (Sponsor Rep - Telkomsel)',
+      fullName: 'Maya Safira',
       phone: '081200000009',
     },
   });
@@ -126,7 +129,7 @@ async function main() {
   const userVendorAdmin = await prisma.user.create({
     data: {
       email: 'vendoradmin@eventops.local',
-      fullName: 'Hendra Gunawan (Vendor Admin Sound)',
+      fullName: 'Hendra Gunawan',
       phone: '081200000010',
     },
   });
@@ -141,12 +144,23 @@ async function main() {
       { organizationId: org.id, userId: userHeadKonsumsi.id, role: 'MEMBER' },
       { organizationId: org.id, userId: userCommittee.id, role: 'MEMBER' },
       { organizationId: org.id, userId: userVolunteer.id, role: 'MEMBER' },
+      { organizationId: org.id, userId: userTalentMgr.id, role: 'MEMBER' },
+      { organizationId: org.id, userId: userSponsorRep.id, role: 'MEMBER' },
+      { organizationId: org.id, userId: userVendorAdmin.id, role: 'MEMBER' },
     ],
+  });
+
+  // Every demo account signs in with the same password (see login page hint).
+  await prisma.user.updateMany({
+    where: { email: { endsWith: '@eventops.local' } },
+    data: { passwordHash: hashPassword(DEMO_PASSWORD) },
   });
 
   console.log('Seeding Event...');
   const now = new Date();
-  const startsAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000); // 7 days ahead
+  // 7 days ahead, aligned to midnight WIB (UTC+7) so shift and meal hours read naturally.
+  const inAWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+  const startsAt = new Date(`${inAWeek.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' })}T00:00:00+07:00`);
   const endsAt = new Date(startsAt.getTime() + 2 * 24 * 60 * 60 * 1000); // 2 days duration
 
   const event = await prisma.event.create({
@@ -315,7 +329,8 @@ async function main() {
         eventId: event.id,
         divisionId: div.id,
         fullName: committeeNames[i],
-        email: `committee.${i + 1}@eventops.local`,
+        userId: i === 0 ? userCommittee.id : undefined,
+        email: i === 0 ? userCommittee.email : `committee.${i + 1}@eventops.local`,
         phone: `081234000${(i + 1).toString().padStart(3, '0')}`,
         position: i === 0 ? 'Koordinator Lapangan' : `Staf ${div.name}`,
         confirmed: true,
@@ -348,22 +363,65 @@ async function main() {
   }
   await prisma.volunteer.createMany({ data: volunteersToInsert });
 
-  // Assign shifts to some approved volunteers
-  const approvedVols = await prisma.volunteer.findMany({
-    where: { eventId: event.id, registrationStatus: 'APPROVED' },
-    take: 40,
+  // The demo volunteer account owns a real volunteer record so its role resolves to VOLUNTEER.
+  const demoVolunteer = await prisma.volunteer.create({
+    data: {
+      organizationId: org.id,
+      eventId: event.id,
+      userId: userVolunteer.id,
+      code: 'VOL-0151',
+      fullName: userVolunteer.fullName,
+      email: userVolunteer.email,
+      phone: '081200000007',
+      shirtSize: 'M',
+      divisionId: divKonsumsi.id,
+      registrationStatus: 'APPROVED',
+    },
   });
-
-  for (let i = 0; i < approvedVols.length; i++) {
-    const shift = i < 20 ? shiftPagiHari1 : shiftMalamHari1;
-    await prisma.volunteerShift.create({
+  // Every division that works with volunteers gets a morning and an evening shift on day 1,
+  // and each approved volunteer is assigned to one shift of their own division.
+  const shiftsByDivision = new Map<string, Array<{ id: string }>>();
+  shiftsByDivision.set(divAcara.id, [shiftPagiHari1, shiftMalamHari1]);
+  for (const div of [divLogistik, divKonsumsi, divHumas]) {
+    const pagi = await prisma.shift.create({
       data: {
-        volunteerId: approvedVols[i].id,
-        shiftId: shift.id,
-        status: 'ASSIGNED',
+        eventId: event.id,
+        divisionId: div.id,
+        name: `Shift Pagi Hari 1 (07.00 - 15.00)`,
+        startsAt: new Date(startsAt.getTime() + 7 * 3600 * 1000),
+        endsAt: new Date(startsAt.getTime() + 15 * 3600 * 1000),
+        capacity: 30,
       },
     });
+    const malam = await prisma.shift.create({
+      data: {
+        eventId: event.id,
+        divisionId: div.id,
+        name: `Shift Malam Hari 1 (15.00 - 23.00)`,
+        startsAt: new Date(startsAt.getTime() + 15 * 3600 * 1000),
+        endsAt: new Date(startsAt.getTime() + 23 * 3600 * 1000),
+        capacity: 30,
+      },
+    });
+    shiftsByDivision.set(div.id, [pagi, malam]);
   }
+  await prisma.volunteerShift.create({
+    data: { volunteerId: demoVolunteer.id, shiftId: shiftsByDivision.get(divKonsumsi.id)![0].id, status: 'ASSIGNED' },
+  });
+
+  const approvedVols = await prisma.volunteer.findMany({
+    where: { eventId: event.id, registrationStatus: 'APPROVED', id: { not: demoVolunteer.id } },
+    orderBy: { code: 'asc' },
+  });
+  await prisma.volunteerShift.createMany({
+    data: approvedVols
+      .filter((v) => v.divisionId && shiftsByDivision.has(v.divisionId))
+      .map((v, i) => ({
+        volunteerId: v.id,
+        shiftId: shiftsByDivision.get(v.divisionId!)![i % 2].id,
+        status: 'ASSIGNED',
+      })),
+  });
 
   console.log('Seeding Inventory Items (Kaos, ID Card, Perlengkapan)...');
   const kaosM = await prisma.inventoryItem.create({
@@ -580,7 +638,7 @@ async function main() {
       category: 'CATERING',
       contactName: 'Ibu Ratna',
       contactPhone: '081288991122',
-      contactEmail: 'berkah.catering@gmail.com',
+      contactEmail: 'vendoradmin@eventops.local', // demo vendor admin account
     },
   });
 
@@ -650,7 +708,7 @@ async function main() {
       category: 'Musik Indie Pop',
       managementName: 'Ramu Records Management',
       managementContact: '081299001122',
-      managementEmail: 'management@kuntoaji.com',
+      managementEmail: 'talentmgr@eventops.local', // demo talent manager account
       riderNotes: '2 Wireless Vocal Mic Shure Beta 58, IEM Senheiser, Ruang Tunggu AC + Snack Tradisional',
       fee: BigInt(65000000), // Rp 65.000.000
       contractStatus: 'SIGNED',
@@ -732,8 +790,8 @@ async function main() {
 
   console.log('Seeding 3 Consumption Slots per day for 2 days...');
   const slotsData = [
-    { kind: 'BREAKFAST', label: 'Sarapan Pagi Hari 1', hour: 7, target: 120, served: 110 },
-    { kind: 'LUNCH', label: 'Makan Siang Hari 1', hour: 12, target: 180, served: 145 },
+    { kind: 'BREAKFAST', label: 'Sarapan Pagi Hari 1', hour: 7, target: 150, served: 0 },
+    { kind: 'LUNCH', label: 'Makan Siang Hari 1', hour: 12, target: 180, served: 0 },
     { kind: 'DINNER', label: 'Makan Malam Hari 1', hour: 18, target: 180, served: 0 },
     { kind: 'BREAKFAST', label: 'Sarapan Pagi Hari 2', hour: 31, target: 120, served: 0 },
     { kind: 'LUNCH', label: 'Makan Siang Hari 2', hour: 36, target: 180, served: 0 },
@@ -750,7 +808,7 @@ async function main() {
         endsAt: new Date(startsAt.getTime() + (s.hour + 3) * 3600 * 1000),
         targetRecipients: s.target,
         servedCount: s.served,
-        status: s.served > 0 ? 'OPEN' : 'OPEN',
+        status: 'OPEN',
       },
     });
   }
@@ -767,8 +825,8 @@ async function main() {
         recipientId: v.id,
         kind: 'FEE',
         amount: BigInt(250000), // Rp 250.000 uang saku/fee relawan
-        status: i < 5 ? 'PAID' : (i < 8 ? 'PROCESSING' : 'UNPAID'),
-        paidAt: i < 5 ? new Date() : null,
+        // The event has not happened yet, so nothing is paid: a few fees are already being prepared.
+        status: i < 3 ? 'PROCESSING' : 'UNPAID',
       },
     });
 
@@ -779,8 +837,8 @@ async function main() {
         recipientType: 'VOLUNTEER',
         recipientId: v.id,
         kind: 'CERTIFICATE',
-        status: i < 4 ? 'DELIVERED' : (i < 7 ? 'PRINTED' : 'NOT_PRINTED'),
-        certificateNumber: `CERT/FMN2026/2026/${(i + 1).toString().padStart(4, '0')}`,
+        // Numbers are issued when a certificate is first printed (Rule B8).
+        status: 'NOT_PRINTED',
       },
     });
   }

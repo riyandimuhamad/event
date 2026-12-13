@@ -2,6 +2,33 @@
 
 Dokumentasi perubahan, penambahan dependensi, dan pencatatan keputusan per milestone sesuai aturan di `rules.md`.
 
+## [0.3.0] - 2026-12-13
+
+### Alur end-to-end & perapian UI/UX
+- **Autentikasi nyata** menggantikan pengalih peran (role switcher):
+  - Login, daftar (membuat organisasi + Owner), dan logout: `POST /api/v1/auth/{login,register,logout}`.
+  - Sesi berupa cookie bertanda tangan HMAC (`AUTH_SECRET`), password di-hash dengan `scrypt` bawaan Node (tanpa dependensi baru).
+  - Middleware mengarahkan halaman non-publik ke `/login`. Pengguna non-anggota organisasi tidak lagi dibuatkan akun otomatis.
+  - Peran mitra eksternal ditentukan dari data, bukan dari teks email: sponsor lewat `sponsors.rep_user_id`, talent lewat `management_email`, vendor lewat `contact_email`. Mitra hanya melihat datanya sendiri.
+  - Migrasi: `20261213090000_add_user_password_hash` (kolom `users.password_hash`).
+- **Sistem desain baru**: palet netral dengan satu aksen maroon, token warna RGB (mendukung opacity Tailwind), komponen bersama di `components/ui/kit.tsx` (Button, Card, Modal, Tabs, Badge, StatCard, EmptyState, dst.). Dialog konfirmasi dan toast menggantikan `alert()`/`confirm()`. Mode gelap dan tema lama dihapus.
+- **App shell**: sidebar dengan pemilih event, navigasi dikelompokkan per fase dan difilter RBAC; drawer di mobile. Setiap halaman modul kini mengembalikan 404 jika peran tidak berhak membacanya (sebelumnya sebagian error 500 atau membocorkan data).
+- **Ringkasan event**: metrik dihitung dari data nyata (angka analitik fiktif dihapus), checklist persiapan untuk manajer, aktivitas terbaru dari audit log. Volunteer mendapat halaman pribadi (kode, ID card, shift, perlengkapan, fee & sertifikat).
+- **Divisi**: ubah divisi dan kepala divisi (`PATCH /api/v1/divisions/[id]`), kode divisi unik per event.
+- **Panitia**: UI "hak akses modul" fiktif dihapus; kontak disamarkan untuk non-manajer.
+- **Volunteer**: impor CSV dengan pratinjau, ID card dengan QR yang bisa dicetak, manajemen shift dengan kapasitas.
+- **Kebutuhan antar-divisi**: aksi transisi mengikuti `RequisitionStateMachine`, penolakan wajib alasan ≥ 10 karakter, riwayat status.
+- **Talent / Sponsor**: ubah status kontrak (`PATCH /api/v1/talents/[id]`), talent `CANCELLED` tidak bisa dijadwalkan (B10); status deliverable (`PATCH /api/v1/sponsors/[id]/deliverables`), tidak bisa `DELIVERED` jika sponsor belum bayar (B10).
+- **Pra-event (logistik)**: tambah barang, ubah stok dengan audit log dan batas minimal jumlah yang sudah diambil (B5), pos pengambilan berdasarkan kode volunteer dengan row lock `SELECT … FOR UPDATE` sehingga stok tidak bisa negatif, kebutuhan kaos per ukuran. Endpoint: `/api/v1/inventory`, `/api/v1/inventory/[id]`, `/api/v1/inventory/pickup`.
+- **Hari H**: check-in per hari (zona Asia/Jakarta) terhadap shift yang ditugaskan, check-in kedua hanya peringatan (B7), volunteer `PENDING` ditolak; pembagian konsumsi hanya untuk yang sudah check-in hari itu (B6); tutup/buka kembali slot (`PATCH /api/v1/consumption/slots/[id]`, buka kembali hanya Event Manager); antrean offline disimpan di `localStorage` dan dikirim otomatis saat online.
+- **Pasca-event**: buat daftar fee & sertifikat untuk volunteer yang hadir (`POST /api/v1/benefits`), alur fee `UNPAID → PROCESSING → PAID` dengan unggah bukti transfer wajib (B8), nomor sertifikat `CERT/{KODE}/{TAHUN}/{NOMOR}` diterbitkan sekali saat pertama dicetak dengan advisory lock, sertifikat hanya untuk volunteer yang hadir, cetak sertifikat A4.
+- **Penyimpanan file**: driver lokal (`STORAGE_DIR`, bawaan `.storage/`, di-ignore git) untuk PDF/JPG/PNG ≤ 5 MB dengan nama acak dan SHA-256; unduh lewat `GET /api/v1/files/[id]` khusus anggota organisasi. Driver S3/MinIO sesuai `architecture.md` belum dibuat.
+- **Seed**: semua akun demo memakai password `demo1234`; setiap divisi volunteer punya shift dan setiap volunteer diterima ditugaskan; tanggal event diselaraskan ke tengah malam WIB; data fiktif yang melanggar aturan dihapus (porsi terlayani tanpa distribusi, fee `PAID` tanpa bukti, nomor sertifikat sebelum dicetak).
+- **Tes**: tes pencairan fee diperbarui mengikuti alur B8 (proses → bukti → lunas) dan kini juga memastikan lompatan `UNPAID → PAID` ditolak.
+
+### Dependensi baru
+- `qrcode` (^1.5.4) dan `@types/qrcode` (dev) di `apps/web`: membuat QR berisi kode volunteer pada ID card agar bisa dipindai di pos check-in. Dipilih karena kecil, tanpa dependensi native, dan berjalan di browser.
+
 ## [0.2.0] - 2026-10-09
 
 ### Full-Stack Relational CRUD across Core Operational Modules

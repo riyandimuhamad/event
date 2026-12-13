@@ -1,5 +1,6 @@
 import React from 'react';
 import { getCurrentActor } from '@/lib/auth/session';
+import { requireRead } from '@/lib/auth/guard';
 import { prisma, withOrgScope } from '@eventops/db';
 import { CommitteeClient } from '@/components/features/CommitteeClient';
 
@@ -12,6 +13,7 @@ interface CommitteePageProps {
 
 export default async function CommitteePage({ params }: CommitteePageProps) {
   const actor = await getCurrentActor(params.orgSlug, params.eventId);
+  requireRead(actor, 'committee', params.eventId);
   const [committee, rawDivisions] = await Promise.all([
     prisma.committeeMember.findMany({
       where: withOrgScope(actor.organizationId, {

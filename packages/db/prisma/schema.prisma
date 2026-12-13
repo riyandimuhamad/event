@@ -17,6 +17,7 @@ model User {
   fullName     String    @map("full_name")
   phone        String?
   avatarUrl    String?   @map("avatar_url")
+  passwordHash String?   @map("password_hash")
   locale       String    @default("id-ID")
   timezone     String    @default("Asia/Jakarta")
   lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz

@@ -23,3 +23,4 @@ export function withOrgScope<T extends Record<string, unknown> = Record<string, 
 }
 
 export * from '@prisma/client';
+export { hashPassword, verifyPassword } from './password';

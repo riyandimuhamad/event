@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { getCurrentActor } from '@/lib/auth/session';
 import { EventService } from '@/server/services/event.service';
-import { jsonSuccess, jsonError } from '@/lib/api-response';
+import { jsonSuccess, jsonError, apiError } from '@/lib/api-response';
 
 export async function PATCH(
   req: NextRequest,
@@ -9,7 +9,7 @@ export async function PATCH(
 ) {
   try {
     const { searchParams } = new URL(req.url);
-    const orgSlug = searchParams.get('orgSlug') || 'nusantara-creative';
+    const orgSlug = searchParams.get('orgSlug') || '';
 
     const actor = await getCurrentActor(orgSlug);
     const body = await req.json();
@@ -28,10 +28,11 @@ export async function PATCH(
 
     return jsonSuccess({ message: 'Detail event berhasil diperbarui', event: updated });
   } catch (err: unknown) {
+    if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
     if (error.message === 'FORBIDDEN') {
       return jsonError('FORBIDDEN', 'Hanya Pemilik EO atau Manajer yang dapat mengedit event', 403);
     }
-    return jsonError('INTERNAL_ERROR', error.message || 'Gagal mengedit detail event', 400);
+    return apiError(err, 'Gagal mengedit detail event', 400);
   }
 }

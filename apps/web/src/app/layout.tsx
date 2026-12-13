@@ -1,6 +1,6 @@
 import React from 'react';
 import './globals.css';
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
 
 const inter = Inter({
@@ -10,27 +10,19 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: 'EventOps — Platform Manajemen Operasional Event Organizer Terpadu',
-  description: 'Sistem komando terpadu untuk Event Organizer: Pre-event, Hari H, dan Pasca-event dengan isolasi tenant dan audit trail lengkap.',
+  title: 'EventOps · Operasional Event Organizer',
+  description:
+    'Kelola divisi, panitia, relawan, kebutuhan antar-divisi, vendor, talent, sponsor, hari H, dan pasca-event dalam satu aplikasi.',
 };
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export const viewport: Viewport = {
+  themeColor: '#F7F7F5',
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="id" className={`${inter.variable} font-sans`}>
-      <head>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `(function(){ try { document.documentElement.classList.remove('dark'); localStorage.removeItem('eventops_theme'); } catch(e){} })();`,
-          }}
-        />
-      </head>
-      <body className="antialiased selection:bg-[#7A2E33] selection:text-white bg-bg text-text">
-        {children}
-      </body>
+    <html lang="id" className={inter.variable}>
+      <body className="font-sans antialiased bg-bg text-text selection:bg-accent/15">{children}</body>
     </html>
   );
 }

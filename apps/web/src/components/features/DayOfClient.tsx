@@ -1,25 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import {
-  Utensils,
-  MapPin,
-  CheckCircle2,
-  AlertCircle,
-  RefreshCw,
-  QrCode,
-  Check,
-  Search,
-  Users,
-  Flame,
-  Clock,
-  Sparkles,
-} from 'lucide-react';
-import { Actor } from '@eventops/shared';
-import { t } from '@/lib/i18n';
+import { CheckCircle2, AlertTriangle, XCircle, CloudOff, RefreshCw, Lock, Unlock, ScanLine, Users, Utensils } from 'lucide-react';
+import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, Progress, SearchInput, Segmented, StatCard, Tabs, apiRequest, cn } from '@/components/ui/kit';
+import { useToast } from '@/components/ui/Toast';
+import { formatTime } from '@/lib/format';
 
-interface ConsumptionSlotData {
+interface Slot {
   id: string;
   kind: string;
   label: string;
@@ -30,525 +18,505 @@ interface ConsumptionSlotData {
   status: string;
 }
 
-interface RecipientData {
+interface Recipient {
   id: string;
   code: string;
   fullName: string;
+  divisionName: string | null;
   type: string;
   hasCheckedIn: boolean;
   isServed: boolean;
 }
 
-interface DayOfClientProps {
-  slots: ConsumptionSlotData[];
-  initialRecipients: RecipientData[];
-  actor: Actor;
-  orgSlug: string;
-  eventId: string;
+interface CheckInRow {
+  id: string;
+  code: string;
+  fullName: string;
+  shiftName: string;
+  checkedInAt: string;
 }
 
-export function DayOfClient({
-  slots: initialSlots,
-  initialRecipients,
-  actor,
-  orgSlug,
-  eventId,
-}: DayOfClientProps) {
-  const router = useRouter();
-  const [activeTab, setActiveTab] = useState<'consumption' | 'checkin'>('consumption');
-  const [slotsState, setSlotsState] = useState<ConsumptionSlotData[]>(initialSlots);
-  const [selectedSlotId, setSelectedSlotId] = useState(initialSlots[0]?.id || '');
-  const [recipientSearch, setRecipientSearch] = useState('');
+interface QueuedOp {
+  clientOpId: string;
+  clientTimestamp: string;
+  type: 'CHECK_IN' | 'CONSUMPTION_DISTRIBUTION';
+  payload: Record<string, unknown>;
+  label: string;
+}
 
-  // Check-in state
-  const [volunteerCodeInput, setVolunteerCodeInput] = useState('');
-  const [checkInResult, setCheckInResult] = useState<{
-    success: boolean;
-    message: string;
-    alreadyCheckedIn?: boolean;
-    volunteerName?: string;
-  } | null>(null);
+interface Props {
+  orgSlug: string;
+  eventId: string;
+  canCheckIn: boolean;
+  canServe: boolean;
+  canReopen: boolean;
+  approvedCount: number;
+  checkedInToday: number;
+  recentCheckIns: CheckInRow[];
+  slots: Slot[];
+  initialSlotId: string;
+  initialRecipients: Recipient[];
+}
 
-  // Meal distribution state - synchronized across checkin
-  const [recipients, setRecipients] = useState<RecipientData[]>(initialRecipients);
-  const [distributionMessage, setDistributionMessage] = useState<{
-    text: string;
-    isError: boolean;
-  } | null>(null);
+type CheckInResult = { tone: 'success' | 'warning' | 'danger'; title: string; detail?: string };
 
-  // Offline queue state
-  const [offlineQueue, setOfflineQueue] = useState<Array<{
-    clientOpId: string;
-    type: string;
-    payload: Record<string, unknown>;
-  }>>([]);
-  const [isSyncing, setIsSyncing] = useState(false);
-
-  const activeSlot = slotsState.find((s) => s.id === selectedSlotId) || slotsState[0];
-
-  // Filter recipients based on search
-  const filteredRecipients = recipients.filter((r) => {
-    if (!recipientSearch.trim()) return true;
-    const q = recipientSearch.toLowerCase();
-    return r.fullName.toLowerCase().includes(q) || r.code.toLowerCase().includes(q);
+function newOpId() {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
   });
+}
 
-  // Handle Check-In with reactive state synchronization
-  const handleCheckIn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const code = volunteerCodeInput.trim().toUpperCase();
-    if (!code) return;
+function useOnline() {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    setOnline(navigator.onLine);
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+    };
+  }, []);
+  return online;
+}
 
-    setCheckInResult(null);
-    const clientOpId = crypto.randomUUID();
+export function DayOfClient(props: Props) {
+  const { orgSlug, eventId, canCheckIn, canServe, canReopen, approvedCount } = props;
+  const router = useRouter();
+  const toast = useToast();
+  const online = useOnline();
+  const qs = `orgSlug=${orgSlug}&eventId=${eventId}`;
+  const queueKey = `eventops:queue:${eventId}`;
 
+  const [tab, setTab] = useState<'checkin' | 'consumption'>(props.canCheckIn ? 'checkin' : 'consumption');
+
+  // ---- Offline queue (persisted so a reload never loses scans)
+  const [queue, setQueue] = useState<QueuedOp[]>([]);
+  const [syncing, setSyncing] = useState(false);
+  useEffect(() => {
     try {
-      if (!navigator.onLine) {
-        // Save to offline queue
-        const op = {
-          clientOpId,
-          type: 'CHECK_IN',
-          payload: { volunteerCode: code },
-        };
-        setOfflineQueue((prev) => [...prev, op]);
-        // Update recipient locally
-        setRecipients((prev) =>
-          prev.map((r) => (r.code === code ? { ...r, hasCheckedIn: true } : r))
-        );
-        setCheckInResult({
-          success: true,
-          message: 'Offline: Presensi dicatat di antrean lokal perangkat.',
-        });
-        setVolunteerCodeInput('');
-        return;
-      }
-
-      const res = await fetch(`/api/v1/volunteers/checkin?orgSlug=${orgSlug}&eventId=${eventId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          volunteerCode: code,
-          clientOpId,
-        }),
-      });
-
-      const json = await res.json();
-      if (!res.ok || json.error) {
-        throw new Error(json.error?.message || 'Check-in gagal');
-      }
-
-      // CRITICAL SYNC: Immediately update local recipients so meal button activates!
-      setRecipients((prev) =>
-        prev.map((r) => (r.code === code ? { ...r, hasCheckedIn: true } : r))
-      );
-
-      setCheckInResult({
-        success: true,
-        message: json.data.message,
-        alreadyCheckedIn: json.data.alreadyCheckedIn,
-        volunteerName: json.data.volunteer?.fullName,
-      });
-      setVolunteerCodeInput('');
-      router.refresh();
-    } catch (err: unknown) {
-      setCheckInResult({
-        success: false,
-        message: (err as Error).message,
-      });
+      const raw = localStorage.getItem(queueKey);
+      if (raw) setQueue(JSON.parse(raw));
+    } catch {
+      /* ignore corrupt storage */
     }
-  };
-
-  // Handle Meal Distribution with reactive slot counter increment
-  const handleDistributeMeal = async (recipient: RecipientData) => {
-    if (!activeSlot) return;
-    setDistributionMessage(null);
-
-    const clientOpId = crypto.randomUUID();
-
-    try {
-      if (!navigator.onLine) {
-        // Save to offline queue
-        const op = {
-          clientOpId,
-          type: 'CONSUMPTION_DISTRIBUTION',
-          payload: {
-            slotId: activeSlot.id,
-            recipientType: recipient.type,
-            recipientId: recipient.id,
-            quantity: 1,
-          },
-        };
-        setOfflineQueue((prev) => [...prev, op]);
-        setRecipients((prev) =>
-          prev.map((r) => (r.id === recipient.id ? { ...r, isServed: true } : r))
-        );
-        // Increment slot counter in local state
-        setSlotsState((prev) =>
-          prev.map((s) => (s.id === activeSlot.id ? { ...s, servedCount: s.servedCount + 1 } : s))
-        );
-        setDistributionMessage({
-          text: `Offline: Konsumsi untuk ${recipient.fullName} dicatat secara lokal.`,
-          isError: false,
-        });
-        return;
+  }, [queueKey]);
+  const persistQueue = useCallback(
+    (next: QueuedOp[]) => {
+      setQueue(next);
+      try {
+        localStorage.setItem(queueKey, JSON.stringify(next));
+      } catch {
+        /* storage full: queue still lives in memory */
       }
-
-      const res = await fetch(
-        `/api/v1/consumption/distributions?orgSlug=${orgSlug}&eventId=${eventId}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            slotId: activeSlot.id,
-            recipientType: recipient.type,
-            recipientId: recipient.id,
-            quantity: 1,
-            clientOpId,
-          }),
-        }
-      );
-
-      const json = await res.json();
-      if (!res.ok || json.error) {
-        throw new Error(json.error?.message || 'Gagal memberikan konsumsi');
-      }
-
-      // Mark served in local recipient state
-      setRecipients((prev) =>
-        prev.map((r) => (r.id === recipient.id ? { ...r, isServed: true } : r))
-      );
-
-      // Increment slot counter in local state
-      setSlotsState((prev) =>
-        prev.map((s) =>
-          s.id === activeSlot.id ? { ...s, servedCount: json.data.servedCount || s.servedCount + 1 } : s
-        )
-      );
-
-      setDistributionMessage({
-        text: `Sukses: Makanan berhasil diberikan kepada ${recipient.fullName} (${recipient.code})`,
-        isError: false,
-      });
-      router.refresh();
-    } catch (err: unknown) {
-      setDistributionMessage({
-        text: (err as Error).message,
-        isError: true,
-      });
-    }
+    },
+    [queueKey]
+  );
+  const enqueue = (op: Omit<QueuedOp, 'clientOpId' | 'clientTimestamp'>) => {
+    const full: QueuedOp = { ...op, clientOpId: newOpId(), clientTimestamp: new Date().toISOString() };
+    persistQueue([...queueRef.current, full]);
   };
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
 
-  // Handle Offline Sync
-  const handleSyncOffline = async () => {
-    if (offlineQueue.length === 0) return;
-    setIsSyncing(true);
-
+  const sync = useCallback(async () => {
+    const ops = queueRef.current;
+    if (ops.length === 0 || syncing) return;
+    setSyncing(true);
     try {
-      const operationsToSend = offlineQueue.map((op) => ({
-        ...op,
-        clientTimestamp: new Date().toISOString(),
-      }));
-
-      const res = await fetch(`/api/v1/sync?orgSlug=${orgSlug}&eventId=${eventId}`, {
+      const res = await apiRequest<{ results: Array<{ clientOpId: string; status: string; error?: string }> }>(`/api/v1/sync?${qs}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ operations: operationsToSend }),
+        body: JSON.stringify({ operations: ops.map(({ label: _label, ...op }) => op) }),
       });
-
-      const json = await res.json();
-      if (!res.ok || json.error) {
-        throw new Error(json.error?.message || 'Gagal sinkronisasi');
+      const rejected = res.results.filter((r) => r.status !== 'SUCCESS');
+      const done = new Set(res.results.map((r) => r.clientOpId));
+      persistQueue(queueRef.current.filter((op) => !done.has(op.clientOpId)));
+      if (rejected.length === 0) {
+        toast.success('Sinkronisasi selesai', `${res.results.length} catatan terkirim`);
+      } else {
+        const first = ops.find((o) => o.clientOpId === rejected[0].clientOpId);
+        toast.error(`${rejected.length} catatan ditolak`, `${first?.label || ''}: ${rejected[0].error || 'tidak valid'}`);
       }
-
-      setOfflineQueue([]);
-      alert(`Sinkronisasi selesai! ${json.data.totalProcessed} operasi berhasil disinkronkan ke server.`);
       router.refresh();
-    } catch (err: unknown) {
-      alert((err as Error).message);
+    } catch (err) {
+      toast.error('Sinkronisasi gagal', (err as Error).message);
     } finally {
-      setIsSyncing(false);
+      setSyncing(false);
+    }
+  }, [qs, persistQueue, router, syncing, toast]);
+
+  useEffect(() => {
+    if (online && queue.length > 0) sync();
+    // Only react to connectivity coming back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online]);
+
+  // ---- Check-in
+  const [code, setCode] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState<CheckInResult | null>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
+
+  const submitCheckIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const value = code.trim().toUpperCase();
+    if (!value) return;
+    setResult(null);
+
+    if (!online) {
+      enqueue({ type: 'CHECK_IN', payload: { volunteerCode: value }, label: `Check-in ${value}` });
+      setResult({ tone: 'warning', title: `${value} disimpan di perangkat`, detail: 'Akan dikirim otomatis saat koneksi kembali.' });
+      setCode('');
+      codeRef.current?.focus();
+      return;
+    }
+
+    setChecking(true);
+    try {
+      const data = await apiRequest<{
+        alreadyCheckedIn: boolean;
+        message: string;
+        shiftName?: string;
+        volunteer: { fullName: string; code: string; divisionName: string | null };
+      }>(`/api/v1/volunteers/checkin?${qs}`, {
+        method: 'POST',
+        body: JSON.stringify({ volunteerCode: value, clientOpId: newOpId() }),
+      });
+      const who = `${data.volunteer.fullName} · ${data.volunteer.code}`;
+      setResult(
+        data.alreadyCheckedIn
+          ? { tone: 'warning', title: who, detail: data.message }
+          : { tone: 'success', title: who, detail: [data.message, data.shiftName && `Shift: ${data.shiftName}`, data.volunteer.divisionName].filter(Boolean).join(' · ') }
+      );
+      setRecipients((prev) => prev.map((r) => (r.code === data.volunteer.code ? { ...r, hasCheckedIn: true } : r)));
+      if (!data.alreadyCheckedIn) router.refresh();
+    } catch (err) {
+      setResult({ tone: 'danger', title: `Check-in ${value} gagal`, detail: (err as Error).message });
+    } finally {
+      setChecking(false);
+      setCode('');
+      codeRef.current?.focus();
     }
   };
 
-  const servedPercentage = activeSlot
-    ? Math.min(100, Math.round((activeSlot.servedCount / activeSlot.targetRecipients) * 100))
-    : 0;
+  // ---- Consumption
+  const [slots, setSlots] = useState(props.slots);
+  useEffect(() => setSlots(props.slots), [props.slots]);
+  const [slotId, setSlotId] = useState(props.initialSlotId);
+  const [recipients, setRecipients] = useState<Recipient[]>(props.initialRecipients);
+  const [loadingRecipients, setLoadingRecipients] = useState(false);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'ready' | 'served' | 'notin' | 'all'>('ready');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [slotBusy, setSlotBusy] = useState(false);
+  const slot = slots.find((s) => s.id === slotId);
+
+  const selectSlot = async (id: string) => {
+    setSlotId(id);
+    setLoadingRecipients(true);
+    try {
+      setRecipients(await apiRequest<Recipient[]>(`/api/v1/consumption/slots/${id}?${qs}`));
+    } catch (err) {
+      toast.error('Gagal memuat penerima', (err as Error).message);
+    } finally {
+      setLoadingRecipients(false);
+    }
+  };
+
+  const counts = useMemo(
+    () => ({
+      ready: recipients.filter((r) => r.hasCheckedIn && !r.isServed).length,
+      served: recipients.filter((r) => r.isServed).length,
+      notin: recipients.filter((r) => !r.hasCheckedIn && !r.isServed).length,
+      all: recipients.length,
+    }),
+    [recipients]
+  );
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return recipients.filter((r) => {
+      if (filter === 'ready' && !(r.hasCheckedIn && !r.isServed)) return false;
+      if (filter === 'served' && !r.isServed) return false;
+      if (filter === 'notin' && (r.hasCheckedIn || r.isServed)) return false;
+      if (!q) return true;
+      return r.fullName.toLowerCase().includes(q) || r.code.toLowerCase().includes(q);
+    });
+  }, [recipients, filter, query]);
+
+  const serve = async (r: Recipient) => {
+    if (!slot) return;
+    const markServed = () => {
+      setRecipients((prev) => prev.map((x) => (x.id === r.id ? { ...x, isServed: true } : x)));
+      setSlots((prev) => prev.map((s) => (s.id === slot.id ? { ...s, servedCount: s.servedCount + 1 } : s)));
+    };
+    const payload = { slotId: slot.id, recipientType: 'VOLUNTEER', recipientId: r.id, quantity: 1 };
+
+    if (!online) {
+      enqueue({ type: 'CONSUMPTION_DISTRIBUTION', payload, label: `${slot.label} · ${r.fullName}` });
+      markServed();
+      return;
+    }
+    setBusyId(r.id);
+    try {
+      await apiRequest(`/api/v1/consumption/distributions?${qs}`, {
+        method: 'POST',
+        body: JSON.stringify({ ...payload, clientOpId: newOpId() }),
+      });
+      markServed();
+    } catch (err) {
+      toast.error(`Gagal memberi jatah ke ${r.fullName}`, (err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const toggleSlot = async () => {
+    if (!slot) return;
+    const next = slot.status === 'OPEN' ? 'CLOSED' : 'OPEN';
+    if (next === 'CLOSED') {
+      const ok = await toast.confirm({
+        title: `Tutup ${slot.label}?`,
+        message: canReopen
+          ? 'Slot yang ditutup tidak menerima pembagian baru sampai dibuka kembali.'
+          : 'Slot yang ditutup tidak menerima pembagian baru. Hanya Event Manager yang bisa membukanya kembali.',
+        confirmLabel: 'Tutup slot',
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
+    setSlotBusy(true);
+    try {
+      await apiRequest(`/api/v1/consumption/slots/${slot.id}?${qs}`, { method: 'PATCH', body: JSON.stringify({ status: next }) });
+      setSlots((prev) => prev.map((s) => (s.id === slot.id ? { ...s, status: next } : s)));
+      toast.success(next === 'CLOSED' ? 'Slot ditutup' : 'Slot dibuka kembali', slot.label);
+    } catch (err) {
+      toast.error('Gagal mengubah slot', (err as Error).message);
+    } finally {
+      setSlotBusy(false);
+    }
+  };
+
+  const totalServed = slots.reduce((a, s) => a + s.servedCount, 0);
+  const totalTarget = slots.reduce((a, s) => a + s.targetRecipients, 0);
+  const openSlots = slots.filter((s) => s.status === 'OPEN').length;
+  const attendancePct = approvedCount ? Math.round((props.checkedInToday / approvedCount) * 100) : 0;
+
+  const tabs = [
+    ...(canCheckIn ? [{ value: 'checkin' as const, label: 'Check-in', icon: <ScanLine className="h-4 w-4" /> }] : []),
+    ...(slots.length > 0 || canServe ? [{ value: 'consumption' as const, label: 'Konsumsi', icon: <Utensils className="h-4 w-4" /> }] : []),
+  ];
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      {/* Title & Sync indicator */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-text tracking-tight">
-            {t('dayOf.title')}
-          </h1>
-          <p className="text-text-muted text-xs sm:text-sm mt-0.5">{t('dayOf.subtitle')}</p>
+    <div className="space-y-6">
+      <PageHeader
+        title="Hari H"
+        description="Check-in volunteer dan pembagian konsumsi per slot. Tetap bisa dipakai saat sinyal putus."
+        actions={
+          queue.length > 0 ? (
+            <Button variant="secondary" icon={<RefreshCw className={cn('h-4 w-4', syncing && 'animate-spin')} />} disabled={!online || syncing} onClick={sync}>
+              Kirim {queue.length} catatan
+            </Button>
+          ) : undefined
+        }
+      />
+
+      {!online && (
+        <div className="flex items-start gap-3 rounded-lg border border-warning/25 bg-warning-subtle px-4 py-3 text-sm text-warning">
+          <CloudOff className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <div className="font-medium">Sedang offline</div>
+            <div className="opacity-90">Check-in dan pembagian konsumsi disimpan di perangkat ini, lalu dikirim otomatis saat koneksi kembali.</div>
+          </div>
         </div>
+      )}
 
-        {offlineQueue.length > 0 && (
-          <button
-            onClick={handleSyncOffline}
-            disabled={isSyncing}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-md shadow-amber-600/20 transition-all animate-bounce"
-          >
-            <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>Sinkronkan {offlineQueue.length} Antrean Offline</span>
-          </button>
-        )}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <StatCard label="Check-in hari ini" value={props.checkedInToday} hint={`dari ${approvedCount} volunteer (${attendancePct}%)`} tone="success" icon={<Users className="h-4 w-4" />} />
+        <StatCard label="Porsi terbagi" value={totalServed} hint={`target ${totalTarget}`} />
+        <StatCard label="Slot dibuka" value={openSlots} hint={`dari ${slots.length} slot`} />
+        <StatCard label="Menunggu dikirim" value={queue.length} hint={queue.length ? 'Tersimpan di perangkat' : 'Semua sudah tersinkron'} tone={queue.length ? 'warning' : 'neutral'} />
       </div>
 
-      {/* Tabs */}
-      <div className="flex border-b border-border space-x-6">
-        <button
-          onClick={() => setActiveTab('consumption')}
-          className={`pb-3 text-sm font-bold border-b-2 flex items-center gap-2 transition-all ${
-            activeTab === 'consumption'
-              ? 'border-accent text-accent dark:text-[#FFC46B]'
-              : 'border-transparent text-text-muted hover:text-text'
-          }`}
-        >
-          <Utensils className="w-4 h-4" />
-          <span>{t('dayOf.mealDistribution')}</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('checkin')}
-          className={`pb-3 text-sm font-bold border-b-2 flex items-center gap-2 transition-all ${
-            activeTab === 'checkin'
-              ? 'border-accent text-accent dark:text-[#FFC46B]'
-              : 'border-transparent text-text-muted hover:text-text'
-          }`}
-        >
-          <MapPin className="w-4 h-4" />
-          <span>{t('dayOf.checkInStation')}</span>
-        </button>
-      </div>
+      {tabs.length > 1 && <Tabs value={tab} onChange={setTab} items={tabs} />}
 
-      {/* Tab 1: Meal Distribution */}
-      {activeTab === 'consumption' && (
-        <div className="space-y-6">
-          {/* Slot selector cards - clean responsive grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {slotsState.map((s) => {
-              const isSelected = s.id === selectedSlotId;
-              const slotPercent = Math.min(
-                100,
-                Math.round((s.servedCount / s.targetRecipients) * 100)
-              );
+      {tab === 'checkin' && canCheckIn ? (
+        <div className="grid gap-6 lg:grid-cols-3">
+          <Card className="lg:col-span-2">
+            <CardHeader title="Pos check-in" description="Ketik kode di ID card, atau gunakan pemindai barcode yang bekerja seperti keyboard." />
+            <div className="px-5 pb-5">
+              <form onSubmit={submitCheckIn} className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  ref={codeRef}
+                  className="input h-12 flex-1 font-mono text-lg uppercase tracking-wide"
+                  placeholder="VOL-0001"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  autoFocus
+                  autoComplete="off"
+                  aria-label="Kode volunteer"
+                />
+                <Button type="submit" variant="primary" size="lg" loading={checking} className="h-12">
+                  Check-in
+                </Button>
+              </form>
+
+              {result && (
+                <div
+                  role="status"
+                  className={cn(
+                    'mt-4 flex items-start gap-3 rounded-lg border p-4',
+                    result.tone === 'success' && 'border-success/25 bg-success-subtle text-success',
+                    result.tone === 'warning' && 'border-warning/25 bg-warning-subtle text-warning',
+                    result.tone === 'danger' && 'border-danger/25 bg-danger-subtle text-danger'
+                  )}
+                >
+                  {result.tone === 'success' ? <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" /> : result.tone === 'warning' ? <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" /> : <XCircle className="mt-0.5 h-5 w-5 shrink-0" />}
+                  <div className="min-w-0">
+                    <div className="font-semibold">{result.title}</div>
+                    {result.detail && <div className="text-sm opacity-90">{result.detail}</div>}
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-5">
+                <div className="mb-1.5 flex justify-between text-xs text-text-muted">
+                  <span>Kehadiran hari ini</span>
+                  <span className="tabular-nums">{props.checkedInToday}/{approvedCount}</span>
+                </div>
+                <Progress value={attendancePct} tone="success" />
+              </div>
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader title="Check-in terakhir" />
+            <div className="px-5 pb-4">
+              {props.recentCheckIns.length === 0 ? (
+                <p className="text-sm text-text-muted">Belum ada check-in hari ini.</p>
+              ) : (
+                <ul className="divide-y divide-border">
+                  {props.recentCheckIns.map((c) => (
+                    <li key={c.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-text">{c.fullName}</div>
+                        <div className="truncate text-xs text-text-muted">{c.code} · {c.shiftName}</div>
+                      </div>
+                      <span className="shrink-0 text-xs tabular-nums text-text-muted">{formatTime(c.checkedInAt)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </Card>
+        </div>
+      ) : slots.length === 0 ? (
+        <Card>
+          <EmptyState icon={<Utensils className="h-5 w-5" />} title="Belum ada slot konsumsi" description="Slot konsumsi (sarapan, makan siang, dst.) dibuat oleh Event Manager untuk tiap hari acara." />
+        </Card>
+      ) : (
+        <div className="space-y-4">
+          <div className="-mx-1 flex gap-3 overflow-x-auto px-1 pb-1">
+            {slots.map((s) => {
+              const pct = s.targetRecipients ? Math.min(100, Math.round((s.servedCount / s.targetRecipients) * 100)) : 0;
+              const active = s.id === slotId;
               return (
                 <button
                   key={s.id}
-                  onClick={() => setSelectedSlotId(s.id)}
                   type="button"
-                  className={`p-4 rounded-2xl border text-left transition-all ${
-                    isSelected
-                      ? 'bg-accent-subtle border-accent ring-2 ring-accent/30 shadow-md'
-                      : 'premium-card hover:border-border'
-                  }`}
+                  onClick={() => selectSlot(s.id)}
+                  className={cn(
+                    'w-[220px] shrink-0 rounded-xl border bg-surface p-3.5 text-left transition-colors',
+                    active ? 'border-accent ring-2 ring-accent/15' : 'border-border hover:border-text-muted/40'
+                  )}
                 >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-surface-muted text-text-muted">
-                      {s.kind}
-                    </span>
-                    <span className="text-xs font-bold text-text tabular-nums">
-                      {s.servedCount} / {s.targetRecipients}
-                    </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-sm font-medium text-text">{s.label}</span>
+                    {s.status === 'CLOSED' && <Lock className="h-3.5 w-3.5 shrink-0 text-text-muted" aria-label="Ditutup" />}
                   </div>
-                  <div className="font-bold text-sm text-text truncate">{s.label}</div>
-                  <div className="w-full bg-surface-muted rounded-full h-1.5 mt-2.5 overflow-hidden">
-                    <div
-                      className="bg-accent h-1.5 rounded-full transition-all duration-300"
-                      style={{ width: `${slotPercent}%` }}
-                    ></div>
+                  <div className="mt-0.5 text-xs text-text-muted">
+                    {new Date(s.startsAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', timeZone: 'Asia/Jakarta' })} · {formatTime(s.startsAt)}–{formatTime(s.endsAt)}
                   </div>
+                  <Progress value={pct} className="mt-3" tone={s.status === 'CLOSED' ? 'neutral' : 'accent'} />
+                  <div className="mt-1.5 text-xs tabular-nums text-text-muted">{s.servedCount} / {s.targetRecipients} porsi</div>
                 </button>
               );
             })}
           </div>
 
-          {/* Active Slot Summary Card */}
-          {activeSlot && (
-            <div className="premium-card p-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          {slot && (
+            <Card className="overflow-hidden p-0">
+              <div className="flex flex-col gap-3 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <div className="flex items-center gap-2">
-                    <h2 className="text-xl font-extrabold text-text">{activeSlot.label}</h2>
-                    <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200">
-                      Slot Aktif
-                    </span>
+                    <h2 className="text-[15px] font-semibold text-text">{slot.label}</h2>
+                    <Badge tone={slot.status === 'OPEN' ? 'success' : 'neutral'}>{slot.status === 'OPEN' ? 'Dibuka' : 'Ditutup'}</Badge>
                   </div>
-                  <p className="text-xs text-text-muted mt-1">
-                    Aturan B6: Makanan hanya boleh diberikan pada relawan yang telah check-in hari ini.
-                  </p>
+                  <p className="mt-0.5 text-[13px] text-text-muted">Jatah hanya bisa diberikan ke volunteer yang sudah check-in hari ini, satu kali per slot.</p>
                 </div>
-                <div className="text-right flex-shrink-0">
-                  <div className="text-3xl font-black text-text tabular-nums">
-                    {activeSlot.servedCount}{' '}
-                    <span className="text-sm font-semibold text-text-muted">
-                      / {activeSlot.targetRecipients} Porsi
-                    </span>
-                  </div>
-                  <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                    {servedPercentage}% Terlayani
-                  </div>
-                </div>
-              </div>
-
-              {/* Progress Bar */}
-              <div className="w-full bg-surface-muted rounded-full h-3 mt-4 overflow-hidden p-0.5">
-                <div
-                  className="bg-gradient-to-r from-accent via-[#A83E45] to-[#FFC46B] h-full rounded-full transition-all duration-300"
-                  style={{ width: `${servedPercentage}%` }}
-                ></div>
-              </div>
-            </div>
-          )}
-
-          {/* Realtime Alert Banner */}
-          {distributionMessage && (
-            <div
-              className={`p-3.5 rounded-xl text-xs font-semibold flex items-center gap-2.5 animate-fade-in ${
-                distributionMessage.isError
-                  ? 'bg-rose-50 border border-rose-200 text-rose-800 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-200'
-                  : 'bg-emerald-50 border border-emerald-200 text-emerald-800 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-200'
-              }`}
-            >
-              {distributionMessage.isError ? (
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-              ) : (
-                <Check className="w-4 h-4 flex-shrink-0" />
-              )}
-              <span>{distributionMessage.text}</span>
-            </div>
-          )}
-
-          {/* Search & Recipients Table */}
-          <div className="premium-card overflow-hidden">
-            <div className="p-4 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="font-bold text-sm text-text">
-                Daftar Relawan & Hak Konsumsi ({filteredRecipients.length} Orang)
-              </div>
-              <div className="relative w-full sm:w-64">
-                <Search className="w-3.5 h-3.5 text-text-muted absolute left-3 top-3" />
-                <input
-                  type="text"
-                  placeholder="Cari nama atau kode..."
-                  value={recipientSearch}
-                  onChange={(e) => setRecipientSearch(e.target.value)}
-                  className="w-full text-xs rounded-xl border border-border pl-8 pr-3 py-2 bg-surface focus:outline-none focus:ring-2 focus:ring-accent"
-                />
-              </div>
-            </div>
-
-            <div className="divide-y divide-border max-h-[500px] overflow-y-auto">
-              {filteredRecipients.map((rec) => (
-                <div
-                  key={rec.id}
-                  className="p-4 flex items-center justify-between gap-4 hover:bg-surface-muted/50 transition-colors"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono text-xs font-bold bg-surface-muted px-2.5 py-1 rounded-lg border border-border tabular-nums text-text">
-                      {rec.code}
-                    </span>
-                    <div>
-                      <div className="font-bold text-sm text-text">{rec.fullName}</div>
-                      <div className="text-xs text-text-muted flex items-center gap-1.5 mt-0.5">
-                        {rec.hasCheckedIn ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                            <CheckCircle2 className="w-3 h-3" /> Sudah Check-in (Berhak)
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold">
-                            Belum Check-in (Terkunci)
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    {rec.isServed ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                        <CheckCircle2 className="w-4 h-4" /> Sudah Diberikan
-                      </span>
-                    ) : (
-                      <button
-                        onClick={() => handleDistributeMeal(rec)}
-                        disabled={!rec.hasCheckedIn}
-                        type="button"
-                        className="px-4 py-2 bg-accent hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow-sm transition-all hover:scale-105 active:scale-95 shadow-accent/20"
-                      >
-                        {t('dayOf.giveMeal')}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Tab 2: Check-In Station */}
-      {activeTab === 'checkin' && (
-        <div className="max-w-xl mx-auto space-y-6">
-          <div className="premium-card p-8">
-            <div className="text-center mb-6">
-              <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-[#7A2E33] to-[#4A171B] text-[#FFC46B] mx-auto flex items-center justify-center mb-3 shadow-lg shadow-accent/20 border border-[#7A2E33]/60">
-                <QrCode className="w-7 h-7" />
-              </div>
-              <h2 className="text-xl font-extrabold text-text">Stasiun Presensi Check-in</h2>
-              <p className="text-xs text-text-muted mt-1 max-w-sm mx-auto">
-                Scan barcode/QR atau ketik kode relawan resmi (misal: <code>VOL-0001</code>) untuk
-                memvalidasi kehadiran dan membuka jatah konsumsi.
-              </p>
-            </div>
-
-            <form onSubmit={handleCheckIn} className="space-y-4">
-              <div>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ketik kode: VOL-0001"
-                  value={volunteerCodeInput}
-                  onChange={(e) => setVolunteerCodeInput(e.target.value.toUpperCase())}
-                  className="w-full text-center text-xl font-mono font-black tracking-widest rounded-2xl border border-border p-4 bg-surface focus:outline-none focus:ring-2 focus:ring-accent shadow-inner text-text"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="w-full py-3.5 bg-accent hover:bg-accent-hover text-white font-extrabold text-sm rounded-xl shadow-md shadow-accent/20 transition-all hover:scale-[1.01] active:scale-[0.99]"
-              >
-                Konfirmasi Check-in Lapangan
-              </button>
-            </form>
-
-            {checkInResult && (
-              <div
-                className={`mt-5 p-4 rounded-2xl text-sm border animate-fade-in ${
-                  checkInResult.success
-                    ? checkInResult.alreadyCheckedIn
-                      ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-200'
-                      : 'bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-200'
-                    : 'bg-rose-50 border-rose-200 text-rose-900 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-200'
-                }`}
-              >
-                <div className="font-bold flex items-center gap-2">
-                  {checkInResult.success ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                  ) : (
-                    <AlertCircle className="w-5 h-5 text-rose-600" />
-                  )}
-                  <span>{checkInResult.message}</span>
-                </div>
-                {checkInResult.volunteerName && (
-                  <div className="text-xs mt-1.5 font-semibold text-emerald-800 dark:text-emerald-300">
-                    Relawan Terverifikasi: {checkInResult.volunteerName}
-                  </div>
+                {canServe && (slot.status === 'OPEN' || canReopen) && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={slotBusy}
+                    icon={slot.status === 'OPEN' ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                    onClick={toggleSlot}
+                  >
+                    {slot.status === 'OPEN' ? 'Tutup slot' : 'Buka kembali'}
+                  </Button>
                 )}
               </div>
-            )}
-          </div>
+
+              <div className="flex flex-col gap-3 border-b border-border px-5 py-3 md:flex-row md:items-center md:justify-between">
+                <Segmented
+                  value={filter}
+                  onChange={setFilter}
+                  items={[
+                    { value: 'ready', label: `Siap diberi (${counts.ready})` },
+                    { value: 'served', label: `Sudah (${counts.served})` },
+                    { value: 'notin', label: `Belum check-in (${counts.notin})` },
+                    { value: 'all', label: `Semua (${counts.all})` },
+                  ]}
+                />
+                <SearchInput value={query} onChange={setQuery} placeholder="Cari nama atau kode" className="md:w-64" />
+              </div>
+
+              {loadingRecipients ? (
+                <div className="px-5 py-10 text-center text-sm text-text-muted">Memuat penerima…</div>
+              ) : visible.length === 0 ? (
+                <div className="px-5 py-10 text-center text-sm text-text-muted">Tidak ada penerima di daftar ini.</div>
+              ) : (
+                <ul className="max-h-[520px] divide-y divide-border overflow-y-auto">
+                  {visible.map((r) => (
+                    <li key={r.id} className="flex items-center justify-between gap-3 px-5 py-2.5">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-text">{r.fullName}</div>
+                        <div className="truncate text-xs text-text-muted">
+                          <span className="font-mono">{r.code}</span>
+                          {r.divisionName && ` · ${r.divisionName}`}
+                        </div>
+                      </div>
+                      {r.isServed ? (
+                        <Badge tone="success" icon={<CheckCircle2 className="h-3 w-3" />}>Sudah</Badge>
+                      ) : !r.hasCheckedIn ? (
+                        <Badge>Belum check-in</Badge>
+                      ) : canServe && slot.status === 'OPEN' ? (
+                        <Button size="sm" variant="primary" loading={busyId === r.id} onClick={() => serve(r)}>
+                          Beri jatah
+                        </Button>
+                      ) : (
+                        <Badge tone="info">Siap</Badge>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          )}
         </div>
       )}
     </div>

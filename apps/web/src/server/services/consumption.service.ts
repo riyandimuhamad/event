@@ -1,6 +1,7 @@
 import { prisma, withOrgScope } from '@eventops/db';
 import { Actor, RbacGuard, RecipientType } from '@eventops/shared';
 import { AuditLogger } from '@/lib/audit/audit-logger';
+import { jakartaDay } from '@/lib/format';
 
 export interface DistributeMealInput {
   slotId: string;
@@ -37,36 +38,72 @@ export class ConsumptionService {
       throw new Error('FORBIDDEN');
     }
 
-    // Get volunteers in event who have checked in
+    const slot = await prisma.consumptionSlot.findFirst({
+      where: { id: slotId, eventId, event: { organizationId: actor.organizationId } },
+    });
+    if (!slot) throw new Error('NOT_FOUND');
+
     const volunteers = await prisma.volunteer.findMany({
       where: withOrgScope(actor.organizationId, {
         eventId,
         deletedAt: null,
+        registrationStatus: 'APPROVED',
       }),
-      include: {
-        shifts: true,
+      select: {
+        id: true,
+        code: true,
+        fullName: true,
+        division: { select: { name: true } },
+        shifts: { select: { checkedInAt: true } },
       },
-      take: 100,
+      orderBy: { fullName: 'asc' },
     });
 
     const distributions = await prisma.consumptionDistribution.findMany({
       where: { slotId },
+      select: { recipientId: true },
     });
-
     const servedMap = new Set(distributions.map((d) => d.recipientId));
+    const today = jakartaDay();
 
-    return volunteers.map((v) => {
-      const hasCheckedIn = v.shifts.some((s) => s.checkedInAt !== null);
-      const isServed = servedMap.has(v.id);
-      return {
-        id: v.id,
-        code: v.code,
-        fullName: v.fullName,
-        type: 'VOLUNTEER' as RecipientType,
-        hasCheckedIn,
-        isServed,
-      };
+    return volunteers.map((v) => ({
+      id: v.id,
+      code: v.code,
+      fullName: v.fullName,
+      divisionName: v.division?.name || null,
+      type: 'VOLUNTEER' as RecipientType,
+      hasCheckedIn: v.shifts.some((s) => s.checkedInAt !== null && jakartaDay(s.checkedInAt) === today),
+      isServed: servedMap.has(v.id),
+    }));
+  }
+
+  /** Rule B6: anyone with consumption write access may close a slot; only managers may reopen it. */
+  public static async setSlotStatus(actor: Actor, eventId: string, slotId: string, status: 'OPEN' | 'CLOSED') {
+    if (!RbacGuard.can(actor, 'write', 'consumption', { organizationId: actor.organizationId, eventId })) {
+      throw new Error('FORBIDDEN');
+    }
+    const isManager = actor.orgRole === 'OWNER' || actor.orgRole === 'ADMIN' || actor.eventRole === 'EVENT_MANAGER';
+    if (status === 'OPEN' && !isManager) {
+      throw new Error('Hanya Event Manager yang boleh membuka kembali slot konsumsi');
+    }
+    const slot = await prisma.consumptionSlot.findFirst({
+      where: { id: slotId, eventId, event: { organizationId: actor.organizationId } },
     });
+    if (!slot) throw new Error('NOT_FOUND');
+    if (slot.status === status) return slot;
+
+    const updated = await prisma.consumptionSlot.update({ where: { id: slot.id }, data: { status } });
+    await AuditLogger.log({
+      organizationId: actor.organizationId,
+      eventId,
+      actorId: actor.userId,
+      action: status === 'CLOSED' ? 'consumption.slot_closed' : 'consumption.slot_reopened',
+      entityType: 'ConsumptionSlot',
+      entityId: slot.id,
+      before: { status: slot.status },
+      after: { label: slot.label, status },
+    });
+    return updated;
   }
 
   public static async distributeMeal(actor: Actor, input: DistributeMealInput) {
@@ -93,12 +130,12 @@ export class ConsumptionService {
     }
 
     return prisma.$transaction(async (tx) => {
-      const slot = await tx.consumptionSlot.findUnique({
-        where: { id: input.slotId },
+      const slot = await tx.consumptionSlot.findFirst({
+        where: { id: input.slotId, event: { organizationId: actor.organizationId } },
       });
 
       if (!slot) {
-        throw new Error('SLOT_NOT_FOUND');
+        throw new Error('Slot konsumsi tidak ditemukan.');
       }
 
       // Rule B6: Slot yang CLOSED MUST NOT menerima distribusi baru.
@@ -127,14 +164,15 @@ export class ConsumptionService {
 
       // Rule B6: Pemberian makan hanya boleh untuk relawan yang sudah check-in
       if (input.recipientType === 'VOLUNTEER') {
-        const vol = await tx.volunteer.findUnique({
-          where: { id: input.recipientId },
+        const vol = await tx.volunteer.findFirst({
+          where: { id: input.recipientId, eventId: slot.eventId, deletedAt: null },
           include: { shifts: true },
         });
 
-        if (!vol) throw new Error('VOLUNTEER_NOT_FOUND');
+        if (!vol) throw new Error('Volunteer tidak terdaftar di event ini.');
 
-        const hasCheckedIn = vol.shifts.some((s) => s.checkedInAt !== null);
+        const today = jakartaDay();
+        const hasCheckedIn = vol.shifts.some((s) => s.checkedInAt !== null && jakartaDay(s.checkedInAt) === today);
         if (!hasCheckedIn) {
           const err = new Error('Relawan belum melakukan check-in hari ini.');
           (err as unknown as { code: string }).code = 'NOT_CHECKED_IN';

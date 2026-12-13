@@ -1,5 +1,6 @@
 import React from 'react';
 import { getCurrentActor } from '@/lib/auth/session';
+import { requireRead } from '@/lib/auth/guard';
 import { prisma } from '@eventops/db';
 import { TalentsClient } from '@/components/features/TalentsClient';
 
@@ -12,8 +13,10 @@ interface TalentsPageProps {
 
 export default async function TalentsPage({ params }: TalentsPageProps) {
   const actor = await getCurrentActor(params.orgSlug, params.eventId);
+  requireRead(actor, 'talent', params.eventId);
   const rawTalents = await prisma.talent.findMany({
-    where: { eventId: params.eventId },
+    // Talent managers only see their own talent.
+    where: { eventId: params.eventId, ...(actor.eventRole === 'TALENT_MANAGER' ? { id: actor.talentId || '' } : {}) },
     include: {
       shows: { orderBy: { startsAt: 'asc' } },
     },

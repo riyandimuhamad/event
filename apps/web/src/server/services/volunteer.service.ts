@@ -1,6 +1,7 @@
 import { prisma, withOrgScope } from '@eventops/db';
 import { Actor, RbacGuard, VolunteerRegistrationStatus } from '@eventops/shared';
 import { AuditLogger } from '@/lib/audit/audit-logger';
+import { formatTime, jakartaDay } from '@/lib/format';
 
 export class VolunteerService {
   public static async getVolunteers(
@@ -106,11 +107,14 @@ export class VolunteerService {
     }
 
     const vol = await prisma.volunteer.findFirst({
-      where: withOrgScope(actor.organizationId, { code: volunteerCode, deletedAt: null }),
+      where: withOrgScope(actor.organizationId, {
+        code: volunteerCode.trim().toUpperCase(),
+        deletedAt: null,
+        ...(actor.eventId ? { eventId: actor.eventId } : {}),
+      }),
       include: {
-        shifts: {
-          include: { shift: true },
-        },
+        division: { select: { name: true } },
+        shifts: { include: { shift: true }, orderBy: { shift: { startsAt: 'asc' } } },
       },
     });
 
@@ -124,50 +128,80 @@ export class VolunteerService {
       (err as unknown as { code: string }).code = 'VOLUNTEER_STATUS_INVALID';
       throw err;
     }
+    if (vol.registrationStatus === 'PENDING') {
+      const err = new Error('Pendaftaran volunteer ini belum diterima, jadi belum bisa check-in.');
+      (err as unknown as { code: string }).code = 'VOLUNTEER_STATUS_INVALID';
+      throw err;
+    }
 
-    // Check existing check-in for the same day (Rule B7)
-    const existingCheckIn = vol.shifts.find((s) => s.checkedInAt !== null);
-    if (existingCheckIn && existingCheckIn.checkedInAt) {
+    const summary = {
+      id: vol.id,
+      code: vol.code,
+      fullName: vol.fullName,
+      divisionName: vol.division?.name || null,
+    };
+
+    // Rule B7: second check-in on the same day only warns and creates nothing.
+    const today = jakartaDay();
+    const existing = vol.shifts.find((s) => s.checkedInAt && jakartaDay(s.checkedInAt) === today);
+    if (existing && existing.checkedInAt) {
       return {
         alreadyCheckedIn: true,
-        checkedInAt: existingCheckIn.checkedInAt,
-        volunteer: vol,
-        message: `Relawan sudah check-in pada pukul ${new Date(existingCheckIn.checkedInAt).toLocaleTimeString('id-ID')}.`,
+        checkedInAt: existing.checkedInAt,
+        volunteer: summary,
+        shiftName: existing.shift.name,
+        message: `Relawan sudah check-in pada pukul ${formatTime(existing.checkedInAt)}.`,
       };
     }
 
     const now = new Date();
+    let override = false;
 
-    let targetShiftRecord = shiftId
+    // Rule B7: check in against an assigned shift — today's first, otherwise the next unchecked one.
+    let target = shiftId
       ? vol.shifts.find((s) => s.shiftId === shiftId)
-      : vol.shifts[0];
+      : vol.shifts.find((s) => !s.checkedInAt && jakartaDay(s.shift.startsAt) === today) ||
+        vol.shifts.find((s) => !s.checkedInAt);
 
-    if (!targetShiftRecord) {
-      // Find or assign to default shift in this event
-      const defaultShift = await prisma.shift.findFirst({
-        where: { eventId: vol.eventId },
-      });
-      if (defaultShift) {
-        targetShiftRecord = await prisma.volunteerShift.create({
-          data: {
-            volunteerId: vol.id,
-            shiftId: defaultShift.id,
-            checkedInAt: now,
-            checkedInBy: actor.userId,
-            status: 'CONFIRMED',
-          },
-          include: { shift: true },
-        });
-      }
-    } else {
+    if (shiftId && !target) {
+      const err = new Error('Volunteer tidak ditugaskan di shift ini.');
+      (err as unknown as { code: string }).code = 'SHIFT_NOT_ASSIGNED';
+      throw err;
+    }
+    if (target?.checkedInAt) {
+      const err = new Error(`Shift ${target.shift.name} sudah tercatat check-in.`);
+      (err as unknown as { code: string }).code = 'ALREADY_CHECKED_IN';
+      throw err;
+    }
+
+    let shiftName: string;
+    if (target) {
       await prisma.volunteerShift.update({
-        where: { id: targetShiftRecord.id },
-        data: {
-          checkedInAt: now,
-          checkedInBy: actor.userId,
-          status: 'CONFIRMED',
-        },
+        where: { id: target.id },
+        data: { checkedInAt: now, checkedInBy: actor.userId, status: 'CONFIRMED' },
       });
+      shiftName = target.shift.name;
+    } else {
+      // No assigned shift left: record a cross-shift override on a division shift (Rule B7).
+      const assignedIds = vol.shifts.map((s) => s.shiftId);
+      const fallback = await prisma.shift.findFirst({
+        where: {
+          eventId: vol.eventId,
+          id: { notIn: assignedIds },
+          ...(vol.divisionId ? { divisionId: vol.divisionId } : {}),
+        },
+        orderBy: { startsAt: 'asc' },
+      });
+      if (!fallback) {
+        const err = new Error('Volunteer belum ditugaskan ke shift mana pun.');
+        (err as unknown as { code: string }).code = 'SHIFT_NOT_ASSIGNED';
+        throw err;
+      }
+      await prisma.volunteerShift.create({
+        data: { volunteerId: vol.id, shiftId: fallback.id, checkedInAt: now, checkedInBy: actor.userId, status: 'CONFIRMED' },
+      });
+      shiftName = fallback.name;
+      override = true;
     }
 
     await AuditLogger.log({
@@ -177,14 +211,15 @@ export class VolunteerService {
       action: 'volunteer.checked_in',
       entityType: 'Volunteer',
       entityId: vol.id,
-      after: { code: vol.code, checkedInAt: now, clientOpId },
+      after: { code: vol.code, fullName: vol.fullName, shift: shiftName, override, checkedInAt: now, clientOpId },
     });
 
     return {
       alreadyCheckedIn: false,
       checkedInAt: now,
-      volunteer: vol,
-      message: 'Check-in berhasil.',
+      volunteer: summary,
+      shiftName,
+      message: override ? 'Check-in berhasil (di luar shift yang ditugaskan).' : 'Check-in berhasil.',
     };
   }
 
@@ -257,7 +292,7 @@ export class VolunteerService {
     }
     return prisma.shift.findMany({
       where: { eventId },
-      include: { division: true },
+      include: { division: true, _count: { select: { volunteerShifts: true } } },
       orderBy: { startsAt: 'asc' },
     });
   }
@@ -277,6 +312,12 @@ export class VolunteerService {
       throw new Error('FORBIDDEN');
     }
 
+    const startsAt = new Date(data.startsAt);
+    const endsAt = new Date(data.endsAt);
+    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt <= startsAt) {
+      throw new Error('Waktu selesai shift harus setelah waktu mulai');
+    }
+
     let targetDivisionId = data.divisionId;
     if (!targetDivisionId) {
       const firstDiv = await prisma.division.findFirst({
@@ -291,8 +332,8 @@ export class VolunteerService {
         eventId,
         divisionId: targetDivisionId,
         name: data.name,
-        startsAt: new Date(data.startsAt),
-        endsAt: new Date(data.endsAt),
+        startsAt,
+        endsAt,
         capacity: data.capacity ? Number(data.capacity) : null,
       },
       include: {

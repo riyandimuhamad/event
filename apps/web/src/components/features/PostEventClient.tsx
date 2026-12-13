@@ -1,518 +1,487 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import {
-  Wallet,
-  Award,
-  CheckCircle2,
-  FileText,
-  UploadCloud,
-  Printer,
-  Lock,
-  DollarSign,
-  FileCheck,
-  AlertCircle,
-  Building,
-  User,
-  ShieldCheck,
-  Download,
-  Calendar,
-} from 'lucide-react';
+import { Award, Banknote, FileText, Printer, Sparkles, Upload, CheckCircle2 } from 'lucide-react';
+import { Badge, Button, Card, EmptyState, Field, Modal, PageHeader, SearchInput, Segmented, StatCard, Tabs, apiRequest, cn, formatDate, formatRupiah } from '@/components/ui/kit';
 import { StatusBadge } from '@/components/ui/StatusBadge';
-import { Actor } from '@eventops/shared';
-import { t } from '@/lib/i18n';
+import { useToast } from '@/components/ui/Toast';
 
-interface BenefitData {
+interface BenefitRow {
   id: string;
-  recipientType: string;
   recipientId: string;
   recipientName: string;
-  recipientDivision: string;
+  recipientCode: string;
+  recipientDivision: string | null;
+  attended: boolean;
   kind: string;
-  amountNumber: number;
+  amount: number;
   status: string;
   paidAt: string | null;
+  proofFileId: string | null;
   certificateNumber: string | null;
 }
 
-interface PostEventClientProps {
-  benefits: BenefitData[];
-  actor: Actor;
+interface Props {
   orgSlug: string;
   eventId: string;
+  canManage: boolean;
+  pendingGeneration: number;
+  event: { name: string; organizationName: string; venueName: string | null; startsAt: string; endsAt: string };
+  benefits: BenefitRow[];
 }
 
-export function PostEventClient({
-  benefits: initialBenefits,
-  actor,
-  orgSlug,
-  eventId,
-}: PostEventClientProps) {
+function escapeHtml(s: string) {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+function todayInput() {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+}
+
+export function PostEventClient({ orgSlug, eventId, canManage, pendingGeneration, event, benefits }: Props) {
   const router = useRouter();
-  const [benefits, setBenefits] = useState<BenefitData[]>(initialBenefits);
-  const [activeTab, setActiveTab] = useState<'fee' | 'certificate'>('fee');
+  const toast = useToast();
+  const qs = `orgSlug=${orgSlug}&eventId=${eventId}`;
 
-  // Disbursement modal state
-  const [disbursingBenefit, setDisbursingBenefit] = useState<BenefitData | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState('TRANSFER_BCA');
-  const [referenceNo, setReferenceNo] = useState(`TRX-${Date.now().toString().slice(-6)}`);
-  const [proofFileName, setProofFileName] = useState('bukti_transfer_honorarium.pdf');
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [disburseError, setDisburseError] = useState<string | null>(null);
+  const fees = useMemo(() => benefits.filter((b) => b.kind === 'FEE'), [benefits]);
+  const certs = useMemo(() => benefits.filter((b) => b.kind === 'CERTIFICATE'), [benefits]);
 
-  // Certificate preview modal state
-  const [selectedCertForPreview, setSelectedCertForPreview] = useState<BenefitData | null>(null);
+  const [tab, setTab] = useState<'fee' | 'certificate'>('fee');
+  const [feeFilter, setFeeFilter] = useState<'all' | 'UNPAID' | 'PROCESSING' | 'PAID'>('all');
+  const [certFilter, setCertFilter] = useState<'all' | 'NOT_PRINTED' | 'PRINTED' | 'DELIVERED'>('all');
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
 
-  const canDisburse = actor.orgRole === 'OWNER' || actor.eventRole === 'EVENT_MANAGER';
+  // Generate benefits
+  const [genOpen, setGenOpen] = useState(false);
+  const [feeAmount, setFeeAmount] = useState('250000');
+  const [genError, setGenError] = useState<string | null>(null);
+  const [generating, setGenerating] = useState(false);
 
-  const feeBenefits = benefits.filter((b) => b.kind === 'FEE');
-  const certBenefits = benefits.filter((b) => b.kind === 'CERTIFICATE');
+  // Pay fee
+  const [paying, setPaying] = useState<BenefitRow | null>(null);
+  const [proof, setProof] = useState<File | null>(null);
+  const [paidAt, setPaidAt] = useState(todayInput());
+  const [payError, setPayError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  // Financial calculations
-  const totalFeeBudget = feeBenefits.reduce((acc, b) => acc + (b.amountNumber || 0), 0);
-  const paidFeeTotal = feeBenefits
-    .filter((b) => b.status === 'PAID')
-    .reduce((acc, b) => acc + (b.amountNumber || 0), 0);
-  const pendingFeeTotal = totalFeeBudget - paidFeeTotal;
-  const issuedCertCount = certBenefits.filter((b) => b.certificateNumber).length;
+  const matches = (b: BenefitRow) => {
+    const q = query.trim().toLowerCase();
+    return !q || b.recipientName.toLowerCase().includes(q) || b.recipientCode.toLowerCase().includes(q);
+  };
+  const visibleFees = fees.filter((b) => (feeFilter === 'all' || b.status === feeFilter) && matches(b));
+  const visibleCerts = certs.filter((b) => (certFilter === 'all' || b.status === certFilter) && matches(b));
 
-  const handleDisburseSubmit = async (e: React.FormEvent) => {
+  const totals = useMemo(() => {
+    const sum = (rows: BenefitRow[]) => rows.reduce((a, b) => a + b.amount, 0);
+    const paid = fees.filter((f) => f.status === 'PAID');
+    return {
+      total: sum(fees),
+      paid: sum(paid),
+      paidCount: paid.length,
+      processing: fees.filter((f) => f.status === 'PROCESSING').length,
+      printed: certs.filter((c) => c.status !== 'NOT_PRINTED').length,
+    };
+  }, [fees, certs]);
+
+  const unpaidVisible = visibleFees.filter((f) => f.status === 'UNPAID');
+  const allSelected = unpaidVisible.length > 0 && unpaidVisible.every((f) => selected.includes(f.id));
+
+  const generate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!disbursingBenefit) return;
-
-    setIsProcessing(true);
-    setDisburseError(null);
+    setGenError(null);
+    const amount = Number(feeAmount || 0);
+    if (!Number.isInteger(amount) || amount < 0) return setGenError('Nominal fee harus angka bulat');
+    setGenerating(true);
     try {
-      const res = await fetch(
-        `/api/v1/benefits/${disbursingBenefit.id}/disburse?orgSlug=${orgSlug}&eventId=${eventId}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            proofFileId: crypto.randomUUID(),
-            paidAt: new Date().toISOString(),
-          }),
-        }
-      );
-
-      const json = await res.json();
-      if (!res.ok || json.error) {
-        throw new Error(json.error?.message || 'Gagal mencairkan fee');
-      }
-
-      // Optimistic update
-      setBenefits((prev) =>
-        prev.map((b) =>
-          b.id === disbursingBenefit.id
-            ? { ...b, status: 'PAID', paidAt: new Date().toISOString() }
-            : b
-        )
-      );
-
-      setDisbursingBenefit(null);
+      const res = await apiRequest<{ recipients: number; created: number }>(`/api/v1/benefits?${qs}`, {
+        method: 'POST',
+        body: JSON.stringify({ feeAmount: amount }),
+      });
+      toast.success('Daftar benefit dibuat', `${res.created} baris baru untuk ${res.recipients} volunteer`);
+      setGenOpen(false);
       router.refresh();
-    } catch (err: unknown) {
-      setDisburseError((err as Error).message);
+    } catch (err) {
+      setGenError((err as Error).message);
     } finally {
-      setIsProcessing(false);
+      setGenerating(false);
+    }
+  };
+
+  const processFees = async (ids: string[]) => {
+    setBusy(ids.length === 1 ? ids[0] : 'bulk');
+    try {
+      const res = await apiRequest<{ count: number }>(`/api/v1/benefits/process?${qs}`, {
+        method: 'POST',
+        body: JSON.stringify({ benefitIds: ids }),
+      });
+      toast.success('Fee masuk proses pencairan', `${res.count} fee`);
+      setSelected([]);
+      router.refresh();
+    } catch (err) {
+      toast.error('Gagal memproses fee', (err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const submitPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paying) return;
+    setPayError(null);
+    if (!proof) return setPayError('Bukti transfer wajib diunggah');
+    if (proof.size > 5 * 1024 * 1024) return setPayError('Ukuran file maksimal 5 MB');
+    setSaving(true);
+    try {
+      const form = new FormData();
+      form.append('proof', proof);
+      form.append('paidAt', new Date(`${paidAt}T12:00:00+07:00`).toISOString());
+      const res = await fetch(`/api/v1/benefits/${paying.id}/disburse?${qs}`, { method: 'POST', body: form });
+      const json = await res.json();
+      if (!res.ok || json.error) throw new Error(json.error?.message || 'Gagal menyimpan pembayaran');
+      toast.success('Fee ditandai lunas', paying.recipientName);
+      setPaying(null);
+      router.refresh();
+    } catch (err) {
+      setPayError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const printCertificate = (b: BenefitRow, number: string) => {
+    const w = window.open('', '_blank', 'width=1100,height=780');
+    if (!w) {
+      toast.error('Jendela cetak diblokir', 'Izinkan pop-up untuk situs ini lalu coba lagi.');
+      return;
+    }
+    const period = `${formatDate(event.startsAt)} – ${formatDate(event.endsAt)}`;
+    w.document.write(`<!doctype html><html><head><title>Sertifikat ${escapeHtml(b.recipientName)}</title>
+<style>
+@page { size: A4 landscape; margin: 0; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: Georgia, 'Times New Roman', serif; color: #1a1a19; }
+.page { width: 297mm; height: 210mm; padding: 18mm; }
+.frame { height: 100%; border: 1.5px solid #7a2a2e; padding: 16mm 20mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; }
+.org { font-family: system-ui, sans-serif; font-size: 11pt; letter-spacing: .2em; text-transform: uppercase; color: #6b6b66; }
+h1 { font-size: 34pt; font-weight: normal; margin: 6mm 0 2mm; color: #7a2a2e; }
+.lead { font-size: 12pt; color: #6b6b66; }
+.name { font-size: 30pt; margin: 6mm 0 2mm; }
+.role { font-family: system-ui, sans-serif; font-size: 12pt; }
+.footer { display: flex; justify-content: space-between; align-items: flex-end; font-family: system-ui, sans-serif; font-size: 10pt; color: #6b6b66; text-align: left; }
+.sign { text-align: center; min-width: 60mm; }
+.sign .line { border-top: 1px solid #1a1a19; margin-top: 18mm; padding-top: 2mm; color: #1a1a19; }
+</style></head><body><div class="page"><div class="frame">
+<div><div class="org">${escapeHtml(event.organizationName)}</div><h1>Sertifikat Penghargaan</h1><div class="lead">diberikan kepada</div></div>
+<div><div class="name">${escapeHtml(b.recipientName)}</div>
+<div class="role">atas partisipasinya sebagai Volunteer${b.recipientDivision ? ` ${escapeHtml(b.recipientDivision)}` : ''}<br/>pada ${escapeHtml(event.name)}${event.venueName ? `, ${escapeHtml(event.venueName)}` : ''}<br/>${escapeHtml(period)}</div></div>
+<div class="footer"><div>No. ${escapeHtml(number)}<br/>Kode volunteer ${escapeHtml(b.recipientCode)}</div><div class="sign"><div class="line">Event Manager</div></div></div>
+</div></div><script>window.onload=()=>{window.print();}</script></body></html>`);
+    w.document.close();
+  };
+
+  const updateCertificate = async (b: BenefitRow, status: 'PRINTED' | 'DELIVERED', print = false) => {
+    setBusy(b.id);
+    try {
+      const res = await apiRequest<{ certificateNumber: string | null }>(`/api/v1/benefits/${b.id}?${qs}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      if (print && res.certificateNumber) printCertificate(b, res.certificateNumber);
+      if (status === 'DELIVERED') toast.success('Sertifikat ditandai diterima', b.recipientName);
+      router.refresh();
+    } catch (err) {
+      toast.error('Gagal memperbarui sertifikat', (err as Error).message);
+    } finally {
+      setBusy(null);
     }
   };
 
   return (
     <div className="space-y-6">
-      {/* Title */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-text">
-            {t('postEvent.title')}
-          </h1>
-          <p className="text-text-muted text-sm mt-0.5">
-            {t('postEvent.subtitle')}
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title="Pasca-event"
+        description="Pencairan fee dan sertifikat untuk volunteer yang hadir."
+        actions={
+          canManage && (
+            <Button variant="primary" icon={<Sparkles className="h-4 w-4" />} onClick={() => { setGenError(null); setGenOpen(true); }}>
+              Buat daftar benefit
+            </Button>
+          )
+        }
+      />
 
-      {/* KPI Stats Bar */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-        <div className="p-4 rounded-xl border border-border bg-surface shadow-sm">
-          <div className="text-xs font-medium text-text-muted flex items-center gap-1.5">
-            <DollarSign className="w-3.5 h-3.5 text-text-subtle" /> Total Anggaran Fee
-          </div>
-          <div className="text-xl font-bold text-text mt-1 tabular-nums">
-            Rp {totalFeeBudget.toLocaleString('id-ID')}
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl border border-emerald-200/60 dark:border-emerald-900/50 bg-emerald-50/50 dark:bg-emerald-950/20 shadow-sm">
-          <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5" /> Fee Terbayar
-          </div>
-          <div className="text-xl font-bold text-emerald-900 dark:text-emerald-300 mt-1 tabular-nums">
-            Rp {paidFeeTotal.toLocaleString('id-ID')}
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl border border-amber-200/60 dark:border-amber-900/50 bg-amber-50/50 dark:bg-amber-950/20 shadow-sm">
-          <div className="text-xs font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
-            <Wallet className="w-3.5 h-3.5" /> Sisa Menunggu Pencairan
-          </div>
-          <div className="text-xl font-bold text-amber-900 dark:text-amber-300 mt-1 tabular-nums">
-            Rp {pendingFeeTotal.toLocaleString('id-ID')}
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl border border-accent/25 bg-accent-subtle shadow-sm">
-          <div className="text-xs font-semibold text-accent dark:text-[#FFC46B] flex items-center gap-1.5">
-            <Award className="w-3.5 h-3.5" /> Sertifikat Diterbitkan
-          </div>
-          <div className="text-xl font-bold text-accent dark:text-[#FFC46B] mt-1 tabular-nums">
-            {issuedCertCount} Dokumen
-          </div>
-        </div>
-      </div>
-
-      {/* Tabs */}
-      <div className="flex border-b border-border space-x-6">
-        <button
-          onClick={() => setActiveTab('fee')}
-          className={`pb-3 text-sm font-semibold border-b-2 flex items-center gap-2 transition-colors ${
-            activeTab === 'fee'
-              ? 'border-accent text-accent dark:text-[#FFC46B]'
-              : 'border-transparent text-text-muted hover:text-text'
-          }`}
-        >
-          <Wallet className="w-4 h-4" />
-          <span>
-            {t('postEvent.feeTab')} ({feeBenefits.length})
-          </span>
-        </button>
-        <button
-          onClick={() => setActiveTab('certificate')}
-          className={`pb-3 text-sm font-semibold border-b-2 flex items-center gap-2 transition-colors ${
-            activeTab === 'certificate'
-              ? 'border-accent text-accent dark:text-[#FFC46B]'
-              : 'border-transparent text-text-muted hover:text-text'
-          }`}
-        >
-          <Award className="w-4 h-4" />
-          <span>
-            {t('postEvent.certTab')} ({certBenefits.length})
-          </span>
-        </button>
-      </div>
-
-      {/* Tab 1: Fees */}
-      {activeTab === 'fee' && (
-        <div className="bg-surface border border-border rounded-2xl shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-surface-muted border-b border-border text-xs font-semibold text-text-muted uppercase tracking-wider">
-                <tr>
-                  <th className="px-6 py-3.5">Penerima & Divisi</th>
-                  <th className="px-6 py-3.5">Nominal Honorarium</th>
-                  <th className="px-6 py-3.5">Status Pembayaran</th>
-                  <th className="px-6 py-3.5">Tanggal Pencairan</th>
-                  <th className="px-6 py-3.5 text-right">Aksi Pencairan</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {feeBenefits.map((b) => (
-                  <tr key={b.id} className="hover:bg-surface-muted/60 transition-colors">
-                    <td className="px-6 py-4">
-                      <div className="font-semibold text-text">
-                        {b.recipientName}
-                      </div>
-                      <div className="text-xs text-text-muted">{b.recipientDivision}</div>
-                    </td>
-                    <td className="px-6 py-4 font-bold tabular-nums text-text">
-                      Rp {b.amountNumber.toLocaleString('id-ID')}
-                    </td>
-                    <td className="px-6 py-4">
-                      <StatusBadge status={b.status} context="benefit" />
-                    </td>
-                    <td className="px-6 py-4 text-xs text-text-muted">
-                      {b.paidAt
-                        ? new Date(b.paidAt).toLocaleDateString('id-ID', {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })
-                        : '—'}
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      {b.status !== 'PAID' ? (
-                        canDisburse ? (
-                          <button
-                            onClick={() => setDisbursingBenefit(b)}
-                            disabled={isProcessing}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-colors"
-                          >
-                            <UploadCloud className="w-3.5 h-3.5" />
-                            <span>Cairkan Fee</span>
-                          </button>
-                        ) : (
-                          <span
-                            title="Hanya Owner & Event Manager yang berhak"
-                            className="inline-flex items-center gap-1 text-xs text-zinc-400"
-                          >
-                            <Lock className="w-3 h-3" /> Terkunci (Perlu Otorisasi)
-                          </span>
-                        )
-                      ) : (
-                        <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center justify-end gap-1">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Telah Ditransfer
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      {canManage && pendingGeneration > 0 && benefits.length > 0 && (
+        <div className="flex flex-col gap-3 rounded-lg border border-info/20 bg-info-subtle px-4 py-3 text-sm text-info sm:flex-row sm:items-center sm:justify-between">
+          <span>{pendingGeneration} volunteer yang hadir belum punya fee dan sertifikat.</span>
+          <Button size="sm" variant="secondary" onClick={() => setGenOpen(true)}>Tambahkan</Button>
         </div>
       )}
 
-      {/* Tab 2: Certificates */}
-      {activeTab === 'certificate' && (
-        <div className="bg-surface border border-border rounded-2xl shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-surface-muted border-b border-border text-xs font-semibold text-text-muted uppercase tracking-wider">
-                <tr>
-                  <th className="px-6 py-3.5">Penerima & Divisi</th>
-                  <th className="px-6 py-3.5">Nomor Registrasi Sertifikat</th>
-                  <th className="px-6 py-3.5">Status Cetak</th>
-                  <th className="px-6 py-3.5 text-right">Aksi Dokumen</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {certBenefits.map((b) => (
-                  <tr key={b.id} className="hover:bg-surface-muted/60 transition-colors">
-                    <td className="px-6 py-4">
-                      <div className="font-semibold text-text">
-                        {b.recipientName}
-                      </div>
-                      <div className="text-xs text-text-muted">{b.recipientDivision}</div>
-                    </td>
-                    <td className="px-6 py-4 font-mono text-xs font-bold text-text">
-                      {b.certificateNumber || 'CERT-EO-' + b.id.slice(0, 8).toUpperCase()}
-                    </td>
-                    <td className="px-6 py-4">
-                      <StatusBadge status={b.status} context="certificate" />
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <button
-                        onClick={() => setSelectedCertForPreview(b)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-surface-muted hover:bg-surface border border-border text-text rounded-xl text-xs font-semibold transition-colors"
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                        <span>Pratinjau / Cetak</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <StatCard label="Total fee" value={formatRupiah(totals.total)} hint={`${fees.length} penerima`} icon={<Banknote className="h-4 w-4" />} />
+        <StatCard label="Sudah dibayar" value={formatRupiah(totals.paid)} hint={`${totals.paidCount} fee lunas`} tone="success" />
+        <StatCard label="Dalam proses" value={totals.processing} hint="Menunggu bukti transfer" tone={totals.processing ? 'info' : 'neutral'} />
+        <StatCard label="Sertifikat dicetak" value={`${totals.printed}/${certs.length}`} icon={<Award className="h-4 w-4" />} />
+      </div>
 
-      {/* Disbursement Dialog Modal with Audit File Upload */}
-      {disbursingBenefit && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-2xl max-w-md w-full p-6 shadow-2xl border border-border space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <h3 className="text-base font-bold text-text flex items-center gap-2">
-                <UploadCloud className="w-5 h-5 text-emerald-600" />
-                <span>Konfirmasi Pencairan Honorarium</span>
-              </h3>
-              <button
-                onClick={() => setDisbursingBenefit(null)}
-                className="text-text-muted hover:text-text"
-              >
-                ✕
-              </button>
+      {benefits.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={<Award className="h-5 w-5" />}
+            title="Belum ada daftar benefit"
+            description={
+              pendingGeneration > 0
+                ? `${pendingGeneration} volunteer sudah tercatat hadir. Buat daftar fee dan sertifikat untuk mereka.`
+                : 'Fee dan sertifikat dibuat untuk volunteer yang sudah check-in di Hari H.'
+            }
+            action={canManage && pendingGeneration > 0 && <Button variant="primary" size="sm" onClick={() => setGenOpen(true)}>Buat daftar benefit</Button>}
+          />
+        </Card>
+      ) : (
+        <>
+          <Tabs
+            value={tab}
+            onChange={(v) => { setTab(v); setSelected([]); }}
+            items={[
+              { value: 'fee', label: 'Fee', count: fees.length, icon: <Banknote className="h-4 w-4" /> },
+              { value: 'certificate', label: 'Sertifikat', count: certs.length, icon: <Award className="h-4 w-4" /> },
+            ]}
+          />
+
+          <Card className="overflow-hidden p-0">
+            <div className="flex flex-col gap-3 border-b border-border px-5 py-3 md:flex-row md:items-center md:justify-between">
+              {tab === 'fee' ? (
+                <Segmented
+                  value={feeFilter}
+                  onChange={(v) => { setFeeFilter(v); setSelected([]); }}
+                  items={[
+                    { value: 'all', label: 'Semua' },
+                    { value: 'UNPAID', label: 'Belum dibayar' },
+                    { value: 'PROCESSING', label: 'Diproses' },
+                    { value: 'PAID', label: 'Lunas' },
+                  ]}
+                />
+              ) : (
+                <Segmented
+                  value={certFilter}
+                  onChange={setCertFilter}
+                  items={[
+                    { value: 'all', label: 'Semua' },
+                    { value: 'NOT_PRINTED', label: 'Belum dicetak' },
+                    { value: 'PRINTED', label: 'Dicetak' },
+                    { value: 'DELIVERED', label: 'Diterima' },
+                  ]}
+                />
+              )}
+              <SearchInput value={query} onChange={setQuery} placeholder="Cari nama atau kode" className="md:w-64" />
             </div>
 
-            {disburseError && (
-              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 text-xs flex items-center gap-2 border border-rose-200 dark:border-rose-900">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                <span>{disburseError}</span>
+            {tab === 'fee' && canManage && selected.length > 0 && (
+              <div className="flex items-center justify-between gap-3 border-b border-border bg-accent-subtle px-5 py-2.5 text-sm">
+                <span className="text-text">{selected.length} fee dipilih</span>
+                <Button size="sm" variant="primary" loading={busy === 'bulk'} onClick={() => processFees(selected)}>
+                  Proses pencairan
+                </Button>
               </div>
             )}
 
-            <div className="bg-surface-muted p-3.5 rounded-xl border border-border text-xs space-y-1.5">
-              <div className="flex justify-between">
-                <span className="text-text-muted">Penerima Dana:</span>
-                <span className="font-bold text-text">
-                  {disbursingBenefit.recipientName}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-text-muted">Divisi / Peran:</span>
-                <span className="text-text">
-                  {disbursingBenefit.recipientDivision}
-                </span>
-              </div>
-              <div className="flex justify-between pt-1 border-t border-border">
-                <span className="text-text-muted">Nominal Transfer:</span>
-                <span className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                  Rp {disbursingBenefit.amountNumber.toLocaleString('id-ID')}
-                </span>
-              </div>
+            <div className="overflow-x-auto">
+              {tab === 'fee' ? (
+                visibleFees.length === 0 ? (
+                  <div className="px-5 py-10 text-center text-sm text-text-muted">Tidak ada fee di daftar ini.</div>
+                ) : (
+                  <table className="table-base">
+                    <thead>
+                      <tr>
+                        {canManage && (
+                          <th className="w-10">
+                            <input
+                              type="checkbox"
+                              aria-label="Pilih semua fee belum dibayar"
+                              className="h-4 w-4 accent-[rgb(var(--accent))]"
+                              disabled={unpaidVisible.length === 0}
+                              checked={allSelected}
+                              onChange={(e) => setSelected(e.target.checked ? unpaidVisible.map((f) => f.id) : [])}
+                            />
+                          </th>
+                        )}
+                        <th>Penerima</th>
+                        <th className="text-right">Nominal</th>
+                        <th>Status</th>
+                        <th>Dibayar</th>
+                        <th className="text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleFees.map((f) => (
+                        <tr key={f.id}>
+                          {canManage && (
+                            <td>
+                              <input
+                                type="checkbox"
+                                aria-label={`Pilih ${f.recipientName}`}
+                                className="h-4 w-4 accent-[rgb(var(--accent))]"
+                                disabled={f.status !== 'UNPAID'}
+                                checked={selected.includes(f.id)}
+                                onChange={(e) => setSelected((s) => (e.target.checked ? [...s, f.id] : s.filter((x) => x !== f.id)))}
+                              />
+                            </td>
+                          )}
+                          <td>
+                            <div className="font-medium text-text">{f.recipientName}</div>
+                            <div className="text-xs text-text-muted">{f.recipientCode}{f.recipientDivision && ` · ${f.recipientDivision}`}</div>
+                          </td>
+                          <td className="text-right tabular-nums">{formatRupiah(f.amount)}</td>
+                          <td><StatusBadge context="benefit" status={f.status} /></td>
+                          <td className="text-text-muted">{f.paidAt ? formatDate(f.paidAt) : '—'}</td>
+                          <td className="text-right">
+                            {f.status === 'PAID' && f.proofFileId ? (
+                              <a href={`/api/v1/files/${f.proofFileId}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-[13px] font-medium text-accent hover:underline">
+                                <FileText className="h-3.5 w-3.5" /> Bukti
+                              </a>
+                            ) : canManage && f.status === 'UNPAID' ? (
+                              <Button size="sm" loading={busy === f.id} onClick={() => processFees([f.id])}>Proses</Button>
+                            ) : canManage && f.status === 'PROCESSING' ? (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                onClick={() => { setPaying(f); setProof(null); setPaidAt(todayInput()); setPayError(null); }}
+                              >
+                                Tandai lunas
+                              </Button>
+                            ) : null}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )
+              ) : visibleCerts.length === 0 ? (
+                <div className="px-5 py-10 text-center text-sm text-text-muted">Tidak ada sertifikat di daftar ini.</div>
+              ) : (
+                <table className="table-base">
+                  <thead>
+                    <tr>
+                      <th>Penerima</th>
+                      <th>Nomor sertifikat</th>
+                      <th>Status</th>
+                      <th className="text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleCerts.map((c) => (
+                      <tr key={c.id}>
+                        <td>
+                          <div className="font-medium text-text">{c.recipientName}</div>
+                          <div className="text-xs text-text-muted">{c.recipientCode}{c.recipientDivision && ` · ${c.recipientDivision}`}</div>
+                        </td>
+                        <td className="font-mono text-[13px] text-text-muted">{c.certificateNumber || '—'}</td>
+                        <td>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusBadge context="certificate" status={c.status} />
+                            {!c.attended && <Badge tone="warning">Belum hadir</Badge>}
+                          </div>
+                        </td>
+                        <td className="text-right">
+                          {canManage && (
+                            <div className="inline-flex gap-2">
+                              {c.status === 'NOT_PRINTED' ? (
+                                <Button
+                                  size="sm"
+                                  icon={<Printer className="h-3.5 w-3.5" />}
+                                  loading={busy === c.id}
+                                  disabled={!c.attended}
+                                  title={c.attended ? undefined : 'Volunteer belum tercatat hadir'}
+                                  onClick={() => updateCertificate(c, 'PRINTED', true)}
+                                >
+                                  Cetak
+                                </Button>
+                              ) : (
+                                <Button size="sm" variant="ghost" icon={<Printer className="h-3.5 w-3.5" />} onClick={() => printCertificate(c, c.certificateNumber || '')}>
+                                  Cetak ulang
+                                </Button>
+                              )}
+                              {c.status === 'PRINTED' && (
+                                <Button size="sm" icon={<CheckCircle2 className="h-3.5 w-3.5" />} loading={busy === c.id} onClick={() => updateCertificate(c, 'DELIVERED')}>
+                                  Diterima
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
-
-            <form onSubmit={handleDisburseSubmit} className="space-y-3.5 text-xs">
-              <div>
-                <label className="block font-semibold text-text mb-1">
-                  Metode Penyaluran Dana
-                </label>
-                <select
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value)}
-                  className="w-full rounded-xl border border-border p-2 bg-surface text-text"
-                >
-                  <option value="TRANSFER_BCA">Bank BCA (Transfer Antar Bank)</option>
-                  <option value="TRANSFER_MANDIRI">Bank Mandiri</option>
-                  <option value="TRANSFER_BRI">Bank BRI</option>
-                  <option value="CASH">Kas Tunai / Petty Cash Lapangan</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">
-                  Nomor Referensi Transaksi
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={referenceNo}
-                  onChange={(e) => setReferenceNo(e.target.value)}
-                  className="w-full rounded-xl border border-border p-2 font-mono bg-surface text-text"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">
-                  File Bukti Transfer (Audit Requirement)
-                </label>
-                <div className="p-3 border-2 border-dashed border-border rounded-xl flex items-center justify-between bg-surface-muted">
-                  <div className="flex items-center gap-2">
-                    <FileCheck className="w-4 h-4 text-emerald-600" />
-                    <span className="font-mono text-[11px] text-text truncate max-w-[200px]">
-                      {proofFileName}
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-text-muted">Siap Dilampirkan</span>
-                </div>
-              </div>
-
-              <div className="p-3 bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 rounded-xl text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-2">
-                <ShieldCheck className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
-                <span>
-                  Aksi ini dicatat dalam <strong>Append-Only Audit Log</strong> dengan stempel waktu
-                  permanen dan otorisasi ID pengguna Anda.
-                </span>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setDisbursingBenefit(null)}
-                  className="px-4 py-2 text-text-muted hover:bg-surface-muted rounded-xl"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isProcessing}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow-sm"
-                >
-                  {isProcessing ? 'Memproses...' : 'Konfirmasi & Rekam Pencairan'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          </Card>
+        </>
       )}
 
-      {/* Official Certificate of Appreciation Modal */}
-      {selectedCertForPreview && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-[#FAF7F2] dark:bg-[#1E0F0E] rounded-3xl max-w-2xl w-full p-8 sm:p-10 shadow-2xl border-4 border-[#7A2E33]/60 dark:border-[#FFC46B]/50 space-y-6 text-center relative overflow-hidden">
-            {/* Top decorative emblem */}
-            <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-accent-subtle border border-accent/25 text-[10px] uppercase font-bold tracking-widest text-accent dark:text-[#FFC46B]">
-                <Award className="w-3.5 h-3.5 text-[#FFC46B]" />
-                EventOps Management Certificate of Excellence
-              </div>
-              <h2 className="text-2xl font-serif font-bold text-text uppercase tracking-widest mt-1">
-                Piagam Penghargaan
-              </h2>
-              <div className="w-32 h-0.5 bg-gradient-to-r from-transparent via-[#FFC46B] to-transparent mx-auto mt-2" />
-            </div>
-
-            <p className="text-xs text-text-muted italic">
-              Dengan bangga diberikan kepada saudara/i:
-            </p>
-
-            <div className="py-2">
-              <h3 className="text-2xl font-extrabold text-text font-serif underline decoration-[#FFC46B] decoration-2 underline-offset-8">
-                {selectedCertForPreview.recipientName}
-              </h3>
-              <p className="text-sm font-semibold text-accent dark:text-[#FFC46B] mt-3">
-                Atas dedikasi dan kontribusi luar biasa pada Divisi {selectedCertForPreview.recipientDivision}
-              </p>
-            </div>
-
-            <p className="text-xs text-text-muted max-w-lg mx-auto leading-relaxed">
-              Telah menunjukkan integritas, loyalitas, serta performa operasional berstandar tinggi
-              dalam menyukseskan seluruh rangkaian acara EventOps Nusantara.
-            </p>
-
-            {/* Bottom credential footer */}
-            <div className="grid grid-cols-2 gap-4 pt-6 border-t border-border text-left">
-              <div>
-                <div className="text-[10px] text-text-subtle uppercase font-semibold">Nomor Registrasi Dokumen</div>
-                <div className="font-mono text-xs font-bold text-text">
-                  {selectedCertForPreview.certificateNumber ||
-                    'CERT-EO-' + selectedCertForPreview.id.slice(0, 8).toUpperCase()}
-                </div>
-                <div className="text-[10px] text-text-muted mt-1">Status: Terverifikasi Digital</div>
-              </div>
-
-              <div className="text-right">
-                <div className="text-[10px] text-text-subtle uppercase font-semibold">Komite Pelaksana</div>
-                <div className="font-serif font-bold text-xs text-text mt-0.5">
-                  EventOps Organizing Committee
-                </div>
-                <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold mt-1">
-                  ✓ Validated by Cryptographic Signature
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-center gap-3 pt-4 border-t border-border">
-              <button
-                onClick={() => window.print()}
-                className="px-5 py-2.5 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 shadow-md shadow-accent/20 transition-all hover:scale-105"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Cetak Piagam Resmi</span>
-              </button>
-              <button
-                onClick={() => setSelectedCertForPreview(null)}
-                className="px-5 py-2.5 bg-surface-muted hover:bg-border text-text text-xs font-semibold rounded-xl border border-border transition-colors"
-              >
-                Tutup
-              </button>
-            </div>
+      <Modal
+        open={genOpen}
+        onClose={() => setGenOpen(false)}
+        title="Buat daftar benefit"
+        description="Fee dan sertifikat dibuat untuk setiap volunteer yang sudah check-in. Volunteer yang sudah punya tidak akan digandakan."
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setGenOpen(false)}>Batal</Button>
+            <Button type="submit" variant="primary" form="gen-form" loading={generating} disabled={pendingGeneration === 0}>Buat</Button>
+          </>
+        }
+      >
+        <form id="gen-form" onSubmit={generate} className="space-y-4">
+          <div className="rounded-lg border border-border bg-surface-muted px-3 py-2.5 text-sm">
+            <span className="font-semibold text-text">{pendingGeneration}</span>{' '}
+            <span className="text-text-muted">volunteer hadir belum punya benefit</span>
           </div>
-        </div>
-      )}
+          <Field label="Fee per volunteer (Rp)" hint="Isi 0 jika hanya sertifikat.">
+            {(id) => <input id={id} type="number" min={0} step={1000} className="input" value={feeAmount} onChange={(e) => setFeeAmount(e.target.value)} />}
+          </Field>
+          {genError && <p className="text-sm text-danger">{genError}</p>}
+        </form>
+      </Modal>
+
+      <Modal
+        open={!!paying}
+        onClose={() => setPaying(null)}
+        title="Tandai fee lunas"
+        description={paying ? `${paying.recipientName} · ${formatRupiah(paying.amount)}` : undefined}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPaying(null)}>Batal</Button>
+            <Button type="submit" variant="primary" form="pay-form" loading={saving}>Simpan</Button>
+          </>
+        }
+      >
+        <form id="pay-form" onSubmit={submitPayment} className="space-y-4">
+          <Field label="Bukti transfer" required hint="PDF, JPG, atau PNG. Maksimal 5 MB.">
+            {(id) => (
+              <label
+                htmlFor={id}
+                className={cn(
+                  'flex cursor-pointer items-center gap-3 rounded-lg border border-dashed px-3 py-3 text-sm transition-colors hover:bg-surface-muted',
+                  proof ? 'border-accent/40' : 'border-border'
+                )}
+              >
+                <Upload className="h-4 w-4 text-text-muted" />
+                <span className={cn('truncate', proof ? 'text-text' : 'text-text-muted')}>{proof ? proof.name : 'Pilih file'}</span>
+                <input id={id} type="file" accept="application/pdf,image/jpeg,image/png" className="sr-only" onChange={(e) => setProof(e.target.files?.[0] || null)} />
+              </label>
+            )}
+          </Field>
+          <Field label="Tanggal bayar" required>
+            {(id) => <input id={id} type="date" className="input" max={todayInput()} value={paidAt} onChange={(e) => setPaidAt(e.target.value)} />}
+          </Field>
+          {payError && <p className="text-sm text-danger">{payError}</p>}
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { getCurrentActor } from '@/lib/auth/session';
 import { VolunteerService } from '@/server/services/volunteer.service';
 import { ConsumptionService } from '@/server/services/consumption.service';
-import { jsonSuccess, jsonError } from '@/lib/api-response';
+import { jsonSuccess, jsonError, apiError } from '@/lib/api-response';
 
 export interface OfflineOperation {
   clientOpId: string;
@@ -14,7 +14,7 @@ export interface OfflineOperation {
 export async function POST(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const orgSlug = searchParams.get('orgSlug') || 'nusantara-creative';
+    const orgSlug = searchParams.get('orgSlug') || '';
     const eventId = searchParams.get('eventId');
 
     const actor = await getCurrentActor(orgSlug, eventId || undefined);
@@ -79,7 +79,8 @@ export async function POST(req: NextRequest) {
       results,
     });
   } catch (err: unknown) {
+    if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
-    return jsonError('INTERNAL_ERROR', error.message || 'Gagal memproses sinkronisasi', 500);
+    return apiError(err, 'Gagal memproses sinkronisasi', 500);
   }
 }

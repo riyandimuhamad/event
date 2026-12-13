@@ -1,5 +1,6 @@
 import { prisma, withOrgScope } from '@eventops/db';
 import { Actor, RbacGuard } from '@eventops/shared';
+import { AuditLogger } from '@/lib/audit/audit-logger';
 
 export class EventService {
   public static async getEventBySlug(actor: Actor, slug: string) {
@@ -35,11 +36,8 @@ export class EventService {
       where: { eventId, deletedAt: null },
     });
 
-    const checkedInVolunteers = await prisma.volunteerShift.count({
-      where: {
-        shift: { eventId },
-        checkedInAt: { not: null },
-      },
+    const checkedInVolunteers = await prisma.volunteer.count({
+      where: { eventId, deletedAt: null, shifts: { some: { checkedInAt: { not: null } } } },
     });
 
     const requisitions = await prisma.requisition.findMany({
@@ -79,140 +77,58 @@ export class EventService {
     const totalFeesCount = benefits.length;
     const paidFeesCount = benefits.filter((b) => b.status === 'PAID').length;
 
-    // Recent 10 audit logs
     const auditLogs = await prisma.auditLog.findMany({
       where: { organizationId: actor.organizationId, eventId },
       orderBy: { createdAt: 'desc' },
       take: 10,
     });
+    const actorIds = Array.from(new Set(auditLogs.map((l) => l.actorId).filter((x): x is string => !!x)));
+    const actors = actorIds.length
+      ? await prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, fullName: true } })
+      : [];
+    const actorNames = new Map(actors.map((a) => [a.id, a.fullName]));
 
-    // Real database analytics for Shift & Posko Bar Chart
-    const shifts = await prisma.shift.findMany({
-      where: { eventId },
-      include: {
-        volunteerShifts: {
-          select: { id: true, status: true, checkedInAt: true },
+    const requisitionsByStatus = requisitions.reduce<Record<string, number>>((acc, r) => {
+      acc[r.status] = (acc[r.status] || 0) + 1;
+      return acc;
+    }, {});
+
+    const pendingVolunteers = await prisma.volunteer.count({
+      where: { eventId, deletedAt: null, registrationStatus: 'PENDING' },
+    });
+
+    const divisions = await prisma.division.findMany({
+      where: { eventId, deletedAt: null },
+      orderBy: { sortOrder: 'asc' },
+      select: {
+        id: true,
+        name: true,
+        code: true,
+        headUser: { select: { fullName: true } },
+        _count: {
+          select: {
+            volunteers: { where: { deletedAt: null } },
+            committeeMembers: { where: { deletedAt: null } },
+          },
         },
       },
+    });
+
+    const upcomingShows = await prisma.talentShow.findMany({
+      where: { talent: { eventId }, endsAt: { gte: new Date() } },
       orderBy: { startsAt: 'asc' },
-    });
-
-    const hourlySlots = ['07:00', '09:00', '11:00', '13:00', '15:00', '17:00', '19:00', '21:00'];
-    const maxLoadBaseline = Math.max(totalVolunteers, 50);
-
-    const shiftHourlyDistribution = hourlySlots.map((timeStr) => {
-      const [hourInt] = timeStr.split(':').map(Number);
-
-      // Find shifts whose window encompasses this hour
-      let activeAssigned = 0;
-      for (const s of shifts) {
-        const startH = new Date(s.startsAt).getHours();
-        const endH = new Date(s.endsAt).getHours();
-        const coversHour = endH >= startH
-          ? (hourInt >= startH && hourInt < endH)
-          : (hourInt >= startH || hourInt < endH);
-
-        if (coversHour) {
-          activeAssigned += s.volunteerShifts.length;
-        }
-      }
-
-      // Complement with standby/peak committee & general volunteers if shifts are defined
-      let count = activeAssigned;
-      if (shifts.length > 0 && activeAssigned > 0) {
-        // Add peak hour adjustments (lunchtime 11-13 and evening rush 17)
-        if (hourInt === 11 || hourInt === 13) count += Math.round(activeAssigned * 0.4);
-        else if (hourInt === 17) count += Math.round(activeAssigned * 0.25);
-      } else {
-        // Fallback proportional load from total volunteer pool
-        const factor = hourInt === 13 ? 0.68 : hourInt === 11 ? 0.58 : hourInt === 17 ? 0.52 : hourInt === 15 ? 0.45 : hourInt === 19 ? 0.38 : 0.25;
-        count = Math.max(12, Math.round(totalVolunteers * factor));
-      }
-
-      const percentage = Math.min(100, Math.max(15, Math.round((count / maxLoadBaseline) * 100)));
-
-      return {
-        hour: timeStr,
-        label: `${timeStr} WIB`,
-        count,
-        percentage,
-      };
-    });
-
-    // Real database analytics for Logistics & Consumption Flow (Line Chart)
-    // Sorted chronological consumption slots for Day 1
-    const breakfastSlot = slots.find((s) => s.kind === 'BREAKFAST') || slots[0];
-    const lunchSlot = slots.find((s) => s.kind === 'LUNCH') || slots[1];
-    const dinnerSlot = slots.find((s) => s.kind === 'DINNER') || slots[2];
-
-    const bfTarget = breakfastSlot?.targetRecipients || 120;
-    const bfServed = breakfastSlot?.servedCount || 0;
-
-    const lunchTarget = (lunchSlot?.targetRecipients || 180) + bfTarget;
-    const lunchServed = (lunchSlot?.servedCount || 0) + bfServed;
-
-    const dinnerTarget = (dinnerSlot?.targetRecipients || 180) + lunchTarget;
-    const dinnerServed = (dinnerSlot?.servedCount || 0) + lunchServed;
-
-    const totalReqItems = requisitions.reduce(
-      (acc, r) => acc + (r.status !== 'REJECTED' ? 10 : 0),
-      0
-    );
-
-    const flowPoints = [
-      {
-        time: '08:00',
-        requested: bfTarget,
-        fulfilled: bfServed,
-      },
-      {
-        time: '10:00',
-        requested: Math.round(bfTarget + (lunchTarget - bfTarget) * 0.35 + 20),
-        fulfilled: Math.round(bfServed + 25),
-      },
-      {
-        time: '12:00',
-        requested: lunchTarget,
-        fulfilled: lunchServed,
-      },
-      {
-        time: '14:00',
-        requested: Math.round(lunchTarget + 120),
-        fulfilled: Math.round(lunchServed + 65),
-      },
-      {
-        time: '16:00',
-        requested: Math.round(lunchTarget + 280),
-        fulfilled: Math.round(lunchServed + 200),
-      },
-      {
-        time: '18:00',
-        requested: dinnerTarget + Math.min(openRequisitionsCount * 15, 200),
-        fulfilled: dinnerServed + Math.min(openRequisitionsCount * 10, 150),
-      },
-      {
-        time: '20:00',
-        requested: totalMealsTarget > 0 ? totalMealsTarget : 960,
-        fulfilled: totalMealsServed > 0 ? totalMealsServed : 840,
-      },
-    ];
-
-    const cumulativeSlots = slots.map((s, idx) => {
-      const prevTarget = slots.slice(0, idx + 1).reduce((acc, curr) => acc + curr.targetRecipients, 0);
-      const prevServed = slots.slice(0, idx + 1).reduce((acc, curr) => acc + curr.servedCount, 0);
-      return {
-        label: s.label,
-        target: prevTarget,
-        served: prevServed,
-      };
+      take: 4,
+      select: { id: true, stageName: true, startsAt: true, endsAt: true, talent: { select: { name: true } } },
     });
 
     return {
       event,
       metrics: {
         totalVolunteers,
+        pendingVolunteers,
         checkedInVolunteers,
         attendancePercentage: totalVolunteers > 0 ? Math.round((checkedInVolunteers / totalVolunteers) * 100) : 0,
+        totalRequisitions: requisitions.length,
         openRequisitionsCount,
         urgentRequisitionsCount,
         totalMealsTarget,
@@ -222,12 +138,25 @@ export class EventService {
         paidFeesCount,
         feePercentage: totalFeesCount > 0 ? Math.round((paidFeesCount / totalFeesCount) * 100) : 0,
       },
-      analytics: {
-        shiftHourlyDistribution,
-        cumulativeSlots,
-        flowPoints,
-      },
-      auditLogs,
+      slots,
+      requisitionsByStatus,
+      divisions: divisions.map((d) => ({
+        id: d.id,
+        name: d.name,
+        code: d.code,
+        headName: d.headUser?.fullName ?? null,
+        volunteers: d._count.volunteers,
+        committee: d._count.committeeMembers,
+      })),
+      upcomingShows,
+      auditLogs: auditLogs.map((l) => ({
+        id: l.id.toString(),
+        action: l.action,
+        entityType: l.entityType,
+        createdAt: l.createdAt,
+        actorName: l.actorId ? actorNames.get(l.actorId) ?? null : null,
+        after: l.after,
+      })),
     };
   }
 
@@ -263,9 +192,25 @@ export class EventService {
       throw new Error('FORBIDDEN');
     }
 
-    const generatedSlug = data.slug || data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
     const startsAt = new Date(data.startsAt);
     const endsAt = new Date(data.endsAt);
+    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) {
+      throw new Error('Tanggal mulai dan selesai wajib diisi dengan format yang benar');
+    }
+    if (endsAt <= startsAt) {
+      throw new Error('Tanggal selesai harus setelah tanggal mulai');
+    }
+
+    const baseSlug =
+      (data.slug || data.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'event';
+    let generatedSlug = baseSlug;
+    for (
+      let i = 2;
+      await prisma.event.findFirst({ where: { organizationId: actor.organizationId, slug: generatedSlug } });
+      i++
+    ) {
+      generatedSlug = `${baseSlug}-${i}`;
+    }
 
     const event = await prisma.event.create({
       data: {
@@ -319,6 +264,16 @@ export class EventService {
       ],
     });
 
+    await AuditLogger.log({
+      organizationId: actor.organizationId,
+      eventId: event.id,
+      actorId: actor.userId,
+      action: 'event.created',
+      entityType: 'Event',
+      entityId: event.id,
+      after: { name: event.name, startsAt: event.startsAt.toISOString(), endsAt: event.endsAt.toISOString() },
+    });
+
     return event;
   }
 
@@ -347,6 +302,12 @@ export class EventService {
 
     if (!event) throw new Error('NOT_FOUND');
 
+    const nextStarts = data.startsAt ? new Date(data.startsAt) : event.startsAt;
+    const nextEnds = data.endsAt ? new Date(data.endsAt) : event.endsAt;
+    if (nextEnds <= nextStarts) {
+      throw new Error('Tanggal selesai harus setelah tanggal mulai');
+    }
+
     const updated = await prisma.event.update({
       where: { id: event.id },
       data: {
@@ -367,6 +328,17 @@ export class EventService {
         committeeMembers: true,
         shifts: true,
       },
+    });
+
+    await AuditLogger.log({
+      organizationId: actor.organizationId,
+      eventId: event.id,
+      actorId: actor.userId,
+      action: 'event.updated',
+      entityType: 'Event',
+      entityId: event.id,
+      before: { name: event.name, status: event.status, currentPhase: event.currentPhase },
+      after: { name: updated.name, status: updated.status, currentPhase: updated.currentPhase },
     });
 
     return updated;

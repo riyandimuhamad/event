@@ -37,3 +37,4 @@ packages/db/src/generated/
 # TypeScript
 *.tsbuildinfo
 next-env.d.ts
+.storage/

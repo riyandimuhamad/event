@@ -1,27 +1,28 @@
 import { NextRequest } from 'next/server';
 import { getCurrentActor } from '@/lib/auth/session';
 import { EventService } from '@/server/services/event.service';
-import { jsonSuccess, jsonError } from '@/lib/api-response';
+import { jsonSuccess, jsonError, apiError } from '@/lib/api-response';
 
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const orgSlug = searchParams.get('orgSlug') || 'nusantara-creative';
+    const orgSlug = searchParams.get('orgSlug') || '';
 
     const actor = await getCurrentActor(orgSlug);
     const events = await EventService.getEvents(actor);
 
     return jsonSuccess(events);
   } catch (err: unknown) {
+    if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
-    return jsonError('INTERNAL_ERROR', error.message || 'Gagal mengambil daftar event', 400);
+    return apiError(err, 'Gagal mengambil daftar event', 400);
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const orgSlug = searchParams.get('orgSlug') || 'nusantara-creative';
+    const orgSlug = searchParams.get('orgSlug') || '';
 
     const actor = await getCurrentActor(orgSlug);
     const body = await req.json();
@@ -44,10 +45,11 @@ export async function POST(req: NextRequest) {
 
     return jsonSuccess(created, 201);
   } catch (err: unknown) {
+    if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
     if (error.message === 'FORBIDDEN') {
       return jsonError('FORBIDDEN', 'Hanya Pemilik EO atau Manajer yang dapat membuat event baru', 403);
     }
-    return jsonError('INTERNAL_ERROR', error.message || 'Gagal membuat event baru', 400);
+    return apiError(err, 'Gagal membuat event baru', 400);
   }
 }

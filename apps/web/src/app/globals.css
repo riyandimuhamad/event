@@ -4,158 +4,155 @@
 
 @layer base {
   :root {
-    /* Maroon Luxury & Warm Paper Palette (Light Mode) */
-    --bg: #F7F4EE;
-    --surface: #FFFFFF;
-    --surface-muted: #EFEBE3;
-    --surface-elevated: #FFFFFF;
-    --border: #E2DDD3;
-    --border-subtle: #EBE6DC;
-    --text: #1C1412;
-    --text-muted: #7A7066;
-    --text-subtle: #A3998E;
-    
-    /* Brand Maroon / Wine Accents */
-    --accent: #7A2A2E;
-    --accent-hover: #632024;
-    --accent-subtle: #F6EDED;
-    --accent-contrast: #FFFFFF;
+    /* Neutral base with a single maroon accent (brand). */
+    --bg: 247 247 245;
+    --surface: 255 255 255;
+    --surface-muted: 244 244 242;
+    --surface-elevated: 255 255 255;
+    --border: 229 229 226;
+    --border-subtle: 238 238 235;
+    --text: 26 26 25;
+    --text-muted: 107 107 102;
+    --text-subtle: 156 156 150;
 
-    /* Functional semantic alerts */
-    --success: #2A7E4B;
-    --success-subtle: #EDF7F0;
-    --warning: #C27803;
-    --warning-subtle: #FEF8ED;
-    --danger: #BA2828;
-    --danger-subtle: #FDF1F1;
-    --info: #3562A6;
-    --info-subtle: #EDF3FC;
+    --accent: 122 42 46;
+    --accent-hover: 99 33 31;
+    --accent-subtle: 247 238 238;
+    --accent-contrast: 255 255 255;
 
-    /* Warm Maroon Tokens */
-    --maroon-frame: #7A2E33;
-    --maroon-brand: #7A2A2E;
-    --maroon-night: #2A1411;
-    --maroon-card: #3B1816;
-    --maroon-cream: #EFE9DF;
-    --maroon-glow: #FFC46B;
+    --success: 31 122 69;
+    --success-subtle: 235 246 239;
+    --warning: 161 92 7;
+    --warning-subtle: 253 244 230;
+    --danger: 180 35 35;
+    --danger-subtle: 252 238 238;
+    --info: 47 92 158;
+    --info-subtle: 236 242 251;
 
-    --card-shadow: 0 1px 3px 0 rgba(40, 20, 10, 0.04), 0 1px 2px -1px rgba(40, 20, 10, 0.04);
-    --card-shadow-hover: 0 12px 28px -6px rgba(40, 20, 10, 0.09), 0 6px 12px -4px rgba(40, 20, 10, 0.04);
+    /* Legacy tokens kept so older class names resolve to the neutral system. */
+    --maroon-frame: 122 42 46;
+    --maroon-brand: 122 42 46;
+    --maroon-night: 26 26 25;
+    --maroon-card: 255 255 255;
+    --maroon-cream: 244 244 242;
+    --maroon-glow: 122 42 46;
+
+    --card-shadow: 0 1px 2px 0 rgba(20, 20, 18, 0.04);
+    --card-shadow-hover: 0 1px 2px 0 rgba(20, 20, 18, 0.06);
   }
 
-  .dark {
-    /* Ergonomic Slate Obsidian & Soft Linen Palette (Eye-Friendly Dark Mode) */
-    --bg: #0D1117;
-    --surface: #161B22;
-    --surface-muted: #1F2631;
-    --surface-elevated: #282E3D;
-    --border: #2B3342;
-    --border-subtle: #1D232E;
-    --text: #F0F3F6;
-    --text-muted: #94A3B8;
-    --text-subtle: #64748B;
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
 
-    /* Curated Soft Wine Maroon & Warm Amber Accents (Calm & Eye-Friendly) */
-    --accent: #C94B54;
-    --accent-hover: #DE5B64;
-    --accent-subtle: rgba(201, 75, 84, 0.15);
-    --accent-contrast: #FFFFFF;
+  body {
+    background-color: rgb(var(--bg));
+    color: rgb(var(--text));
+    font-feature-settings: 'cv11', 'ss01';
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+  }
 
-    /* Functional semantic alerts (calibrated for dark mode contrast) */
-    --success: #34D399;
-    --success-subtle: rgba(52, 211, 153, 0.14);
-    --warning: #FBBF24;
-    --warning-subtle: rgba(251, 191, 36, 0.14);
-    --danger: #F87171;
-    --danger-subtle: rgba(248, 113, 113, 0.14);
-    --info: #60A5FA;
-    --info-subtle: rgba(96, 165, 250, 0.14);
+  :focus-visible {
+    outline: 2px solid rgb(var(--accent));
+    outline-offset: 2px;
+  }
 
-    /* Warm Maroon Tokens */
-    --maroon-frame: #6B2329;
-    --maroon-brand: #C94B54;
-    --maroon-night: #141822;
-    --maroon-card: #1A202D;
-    --maroon-cream: #F0F3F6;
-    --maroon-glow: #FBBF24;
-
-    --card-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.35), 0 1px 2px -1px rgba(0, 0, 0, 0.25);
-    --card-shadow-hover: 0 12px 28px -6px rgba(0, 0, 0, 0.6), 0 6px 12px -4px rgba(0, 0, 0, 0.4);
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: none;
   }
 }
 
-body {
-  background-color: var(--bg);
-  color: var(--text);
-  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
-  -webkit-font-smoothing: antialiased;
-  min-height: 100vh;
+@layer components {
+  .card {
+    @apply bg-surface border border-border rounded-xl;
+  }
+
+  .input {
+    @apply w-full h-10 rounded-lg border border-border bg-surface px-3 text-sm text-text placeholder:text-text-subtle transition-colors focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:bg-surface-muted disabled:text-text-muted;
+  }
+
+  textarea.input {
+    @apply h-auto py-2 leading-relaxed;
+  }
+
+  select.input {
+    @apply pr-8 appearance-none bg-no-repeat;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236B6B66' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-position: right 0.6rem center;
+  }
+
+  .label {
+    @apply block text-[13px] font-medium text-text mb-1.5;
+  }
+
+  .table-base {
+    @apply w-full text-sm text-left;
+  }
+  .table-base thead th {
+    @apply sticky top-0 z-10 bg-surface-muted px-4 py-2.5 text-xs font-medium text-text-muted border-b border-border whitespace-nowrap;
+  }
+  .table-base tbody td {
+    @apply px-4 py-3 border-b border-border-subtle align-middle;
+  }
+  .table-base tbody tr:last-child td {
+    @apply border-b-0;
+  }
+  .table-base tbody tr {
+    @apply transition-colors hover:bg-surface-muted/60;
+  }
 }
 
-/* Glassmorphism primitives */
-.glass-panel {
-  background: rgba(247, 244, 238, 0.88);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--border);
-}
-
-.dark .glass-panel {
-  background: rgba(22, 27, 34, 0.88);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--border);
-}
-
-/* Modern card styling */
+/* Legacy helpers used by older components */
 .premium-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--card-shadow);
-  border-radius: 0.875rem;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  background: rgb(var(--surface));
+  border: 1px solid rgb(var(--border));
+  border-radius: 0.75rem;
 }
 
-.premium-card:hover {
-  box-shadow: var(--card-shadow-hover);
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+.glass-panel {
+  background: rgb(var(--surface));
+  border: 1px solid rgb(var(--border));
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
-
 ::-webkit-scrollbar-track {
   background: transparent;
 }
-
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--text-muted) 30%, transparent);
+  background: rgb(var(--text-muted) / 0.25);
   border-radius: 999px;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--text-muted) 50%, transparent);
-}
-
-/* Subtle page transition */
 .animate-fade-in {
-  animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: fadeIn 0.15s ease-out forwards;
 }
 
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: translateY(3px);
+    transform: translateY(2px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }

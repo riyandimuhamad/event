@@ -1,12 +1,12 @@
 import { NextRequest } from 'next/server';
 import { getCurrentActor } from '@/lib/auth/session';
 import { CommitteeService } from '@/server/services/committee.service';
-import { jsonSuccess, jsonError } from '@/lib/api-response';
+import { jsonSuccess, jsonError, apiError } from '@/lib/api-response';
 
 export async function POST(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const orgSlug = searchParams.get('orgSlug') || 'nusantara-creative';
+    const orgSlug = searchParams.get('orgSlug') || '';
     const eventId = searchParams.get('eventId');
 
     if (!eventId) {
@@ -30,10 +30,11 @@ export async function POST(req: NextRequest) {
 
     return jsonSuccess(created, 201);
   } catch (err: unknown) {
+    if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
     if (error.message === 'FORBIDDEN') {
       return jsonError('FORBIDDEN', 'Hanya Manajer Acara atau Pemilik yang dapat menambah panitia', 403);
     }
-    return jsonError('INTERNAL_ERROR', error.message || 'Gagal menambah panitia', 400);
+    return apiError(err, 'Gagal menambah panitia', 400);
   }
 }

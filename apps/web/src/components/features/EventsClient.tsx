@@ -1,27 +1,24 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import {
-  Calendar,
-  MapPin,
-  Users,
-  Plus,
-  Search,
-  Sparkles,
-  ArrowRight,
-  Clock,
-  Pencil,
-  X,
-  AlertCircle,
-  Building,
-  CheckCircle2,
-  HeartHandshake,
-  ShieldCheck,
-  Layers,
-} from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { CalendarDays, MapPin, Plus, Pencil, CalendarRange, ArrowRight } from 'lucide-react';
 import { Actor } from '@eventops/shared';
+import {
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  Modal,
+  PageHeader,
+  SearchInput,
+  Badge,
+  apiRequest,
+  formatDate,
+} from '@/components/ui/kit';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import { useToast } from '@/components/ui/Toast';
 
 export interface EventData {
   id: string;
@@ -48,642 +45,320 @@ interface EventsClientProps {
   orgName: string;
 }
 
-export function EventsClient({
-  initialEvents,
-  actor,
-  orgSlug,
-  orgName,
-}: EventsClientProps) {
+const PHASE_LABEL: Record<string, string> = {
+  PRE_EVENT: 'Pra-event',
+  DAY_OF: 'Hari H',
+  POST_EVENT: 'Pasca-event',
+  CLOSED: 'Selesai',
+};
+
+type FormState = {
+  name: string;
+  description: string;
+  venueName: string;
+  venueAddress: string;
+  startsAt: string;
+  endsAt: string;
+  expectedAttendees: string;
+  status: string;
+  currentPhase: string;
+};
+
+const EMPTY_FORM: FormState = {
+  name: '',
+  description: '',
+  venueName: '',
+  venueAddress: '',
+  startsAt: '',
+  endsAt: '',
+  expectedAttendees: '',
+  status: 'ACTIVE',
+  currentPhase: 'PRE_EVENT',
+};
+
+/** datetime-local wants local wall-clock time, not UTC ISO. */
+function toLocalInput(iso: string) {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function EventsClient({ initialEvents, actor, orgSlug, orgName }: EventsClientProps) {
   const router = useRouter();
-  const [events, setEvents] = useState<EventData[]>(initialEvents);
+  const params = useSearchParams();
+  const toast = useToast();
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [phaseFilter, setPhaseFilter] = useState('all');
+  const [modal, setModal] = useState<{ mode: 'create' } | { mode: 'edit'; event: EventData } | null>(null);
+  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  // Modal create event state
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newSlug, setNewSlug] = useState('');
-  const [newDescription, setNewDescription] = useState('');
-  const [newVenueName, setNewVenueName] = useState('');
-  const [newVenueAddress, setNewVenueAddress] = useState('');
-  const [newStartsAt, setNewStartsAt] = useState('');
-  const [newEndsAt, setNewEndsAt] = useState('');
-  const [newAttendees, setNewAttendees] = useState('1000');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [createErrorMessage, setCreateErrorMessage] = useState<string | null>(null);
+  const canManage = actor.orgRole === 'OWNER' || actor.orgRole === 'ADMIN';
 
-  // Modal edit event state
-  const [editingEvent, setEditingEvent] = useState<EventData | null>(null);
-  const [editName, setEditName] = useState('');
-  const [editDescription, setEditDescription] = useState('');
-  const [editVenueName, setEditVenueName] = useState('');
-  const [editVenueAddress, setEditVenueAddress] = useState('');
-  const [editStartsAt, setEditStartsAt] = useState('');
-  const [editEndsAt, setEditEndsAt] = useState('');
-  const [editStatus, setEditStatus] = useState('ACTIVE');
-  const [editPhase, setEditPhase] = useState('PRE_EVENT');
-  const [editAttendees, setEditAttendees] = useState('');
-  const [isEditSubmitting, setIsEditSubmitting] = useState(false);
-  const [editErrorMessage, setEditErrorMessage] = useState<string | null>(null);
+  useEffect(() => {
+    if (params.get('new') === '1' && canManage) openCreate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
 
-  const isOwnerOrAdmin = actor.orgRole === 'OWNER' || actor.orgRole === 'ADMIN';
-
-  const openEditModal = (ev: EventData) => {
-    setEditingEvent(ev);
-    setEditName(ev.name);
-    setEditDescription(ev.description || '');
-    setEditVenueName(ev.venueName || '');
-    setEditVenueAddress(ev.venueAddress || '');
-    setEditStartsAt(ev.startsAt.slice(0, 16));
-    setEditEndsAt(ev.endsAt.slice(0, 16));
-    setEditStatus(ev.status);
-    setEditPhase(ev.currentPhase);
-    setEditAttendees(ev.expectedAttendees ? ev.expectedAttendees.toString() : '');
-    setEditErrorMessage(null);
+  const openCreate = () => {
+    setForm(EMPTY_FORM);
+    setError(null);
+    setModal({ mode: 'create' });
   };
 
-  const handleCreateEvent = async (e: React.FormEvent) => {
+  const openEdit = (ev: EventData) => {
+    setForm({
+      name: ev.name,
+      description: ev.description || '',
+      venueName: ev.venueName || '',
+      venueAddress: ev.venueAddress || '',
+      startsAt: toLocalInput(ev.startsAt),
+      endsAt: toLocalInput(ev.endsAt),
+      expectedAttendees: ev.expectedAttendees ? String(ev.expectedAttendees) : '',
+      status: ev.status,
+      currentPhase: ev.currentPhase,
+    });
+    setError(null);
+    setModal({ mode: 'edit', event: ev });
+  };
+
+  const closeModal = () => {
+    setModal(null);
+    if (params.get('new')) router.replace(`/${orgSlug}/events`);
+  };
+
+  const set = (k: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
+    setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSubmitting(true);
-    setCreateErrorMessage(null);
+    setError(null);
+    if (!form.name.trim()) return setError('Nama event wajib diisi');
+    if (!form.startsAt || !form.endsAt) return setError('Tanggal mulai dan selesai wajib diisi');
+    if (new Date(form.endsAt) <= new Date(form.startsAt)) return setError('Tanggal selesai harus setelah tanggal mulai');
 
+    const payload = {
+      name: form.name.trim(),
+      description: form.description.trim() || undefined,
+      venueName: form.venueName.trim() || undefined,
+      venueAddress: form.venueAddress.trim() || undefined,
+      startsAt: new Date(form.startsAt).toISOString(),
+      endsAt: new Date(form.endsAt).toISOString(),
+      expectedAttendees: form.expectedAttendees ? Number(form.expectedAttendees) : undefined,
+      ...(modal?.mode === 'edit' ? { status: form.status, currentPhase: form.currentPhase } : {}),
+    };
+
+    setSaving(true);
     try {
-      const res = await fetch(`/api/v1/events?orgSlug=${orgSlug}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: newName,
-          slug: newSlug || undefined,
-          description: newDescription || undefined,
-          venueName: newVenueName || undefined,
-          venueAddress: newVenueAddress || undefined,
-          startsAt: newStartsAt,
-          endsAt: newEndsAt,
-          expectedAttendees: newAttendees ? Number(newAttendees) : undefined,
-        }),
-      });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || 'Gagal membuat event baru');
-
-      setIsCreateModalOpen(false);
-      setNewName('');
-      setNewSlug('');
-      setNewDescription('');
-      setNewVenueName('');
-      setNewVenueAddress('');
-      router.refresh();
-
-      const createdEv: EventData = {
-        id: json.data.id,
-        name: json.data.name,
-        slug: json.data.slug,
-        description: json.data.description,
-        venueName: json.data.venueName,
-        venueAddress: json.data.venueAddress,
-        startsAt: json.data.startsAt,
-        endsAt: json.data.endsAt,
-        status: json.data.status,
-        currentPhase: json.data.currentPhase,
-        expectedAttendees: json.data.expectedAttendees,
-        divisionsCount: json.data.divisions?.length || 0,
-        volunteersCount: json.data.volunteers?.length || 0,
-        committeeCount: json.data.committeeMembers?.length || 0,
-        shiftsCount: json.data.shifts?.length || 0,
-      };
-
-      setEvents((prev) => [createdEv, ...prev]);
-    } catch (err: unknown) {
-      setCreateErrorMessage((err as Error).message);
+      if (modal?.mode === 'edit') {
+        await apiRequest(`/api/v1/events/${modal.event.id}?orgSlug=${orgSlug}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        toast.success('Event diperbarui');
+        setModal(null);
+        router.refresh();
+      } else {
+        const created = await apiRequest<{ id: string }>(`/api/v1/events?orgSlug=${orgSlug}`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        toast.success('Event dibuat', 'Lanjutkan dengan menyusun divisi.');
+        router.push(`/${orgSlug}/events/${created.id}/divisions`);
+        router.refresh();
+      }
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
-      setIsSubmitting(false);
+      setSaving(false);
     }
   };
 
-  const handleUpdateEvent = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingEvent) return;
-
-    setIsEditSubmitting(true);
-    setEditErrorMessage(null);
-
-    try {
-      const res = await fetch(`/api/v1/events/${editingEvent.id}?orgSlug=${orgSlug}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: editName,
-          description: editDescription || undefined,
-          venueName: editVenueName || undefined,
-          venueAddress: editVenueAddress || undefined,
-          startsAt: editStartsAt,
-          endsAt: editEndsAt,
-          status: editStatus,
-          currentPhase: editPhase,
-          expectedAttendees: editAttendees ? Number(editAttendees) : undefined,
-        }),
-      });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || 'Gagal mengedit event');
-
-      setEditingEvent(null);
-      router.refresh();
-
-      setEvents((prev) =>
-        prev.map((ev) =>
-          ev.id === editingEvent.id
-            ? {
-                ...ev,
-                name: editName,
-                description: editDescription || null,
-                venueName: editVenueName || null,
-                venueAddress: editVenueAddress || null,
-                startsAt: editStartsAt,
-                endsAt: editEndsAt,
-                status: editStatus,
-                currentPhase: editPhase,
-                expectedAttendees: editAttendees ? Number(editAttendees) : null,
-              }
-            : ev
-        )
-      );
-    } catch (err: unknown) {
-      setEditErrorMessage((err as Error).message);
-    } finally {
-      setIsEditSubmitting(false);
-    }
-  };
-
-  // Filtered list
-  const filteredEvents = events.filter((ev) => {
-    if (statusFilter !== 'all' && ev.status !== statusFilter) return false;
-    if (phaseFilter !== 'all' && ev.currentPhase !== phaseFilter) return false;
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      const matchName = ev.name.toLowerCase().includes(q);
-      const matchVenue = ev.venueName ? ev.venueName.toLowerCase().includes(q) : false;
-      if (!matchName && !matchVenue) return false;
-    }
-    return true;
-  });
-
-  const totalEvents = events.length;
-  const activeEvents = events.filter((e) => e.status === 'ACTIVE').length;
-  const totalAttendees = events.reduce((acc, e) => acc + (e.expectedAttendees || 0), 0);
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return initialEvents;
+    return initialEvents.filter(
+      (ev) => ev.name.toLowerCase().includes(q) || (ev.venueName || '').toLowerCase().includes(q)
+    );
+  }, [initialEvents, search]);
 
   return (
-    <div className="w-full flex flex-col gap-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-surface border border-border p-6 rounded-3xl shadow-sm">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs font-bold text-accent dark:text-[#FFC46B] uppercase tracking-wider">
-            <Building className="w-4 h-4" />
-            <span>{orgName}</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-text">
-            Manajemen Event EO
-          </h1>
-          <p className="text-text-muted text-xs sm:text-sm">
-            Kelola seluruh portofolio event, divisi, tim panitia, dan operasional hari H dalam satu sistem terpadu.
-          </p>
-        </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Event"
+        description={`Semua event milik ${orgName}.`}
+        actions={
+          canManage && (
+            <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={openCreate}>
+              Buat event
+            </Button>
+          )
+        }
+      />
 
-        {isOwnerOrAdmin && (
-          <button
-            onClick={() => setIsCreateModalOpen(true)}
-            className="px-5 py-3 bg-accent hover:bg-accent-hover text-white font-bold text-xs rounded-2xl flex items-center justify-center gap-2 shadow-md shadow-accent/20 transition-all shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Buat Event Baru</span>
-          </button>
-        )}
-      </div>
-
-      {/* KPI Counters */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="p-4 rounded-2xl border border-border bg-surface shadow-sm space-y-1">
-          <div className="text-xs font-medium text-text-muted flex items-center gap-1.5">
-            <Calendar className="w-3.5 h-3.5 text-accent" /> Total Event EO
-          </div>
-          <div className="text-2xl font-bold text-text">{totalEvents}</div>
-        </div>
-
-        <div className="p-4 rounded-2xl border border-emerald-300/40 dark:border-emerald-800/40 bg-emerald-50/50 dark:bg-emerald-950/20 shadow-sm space-y-1">
-          <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5" /> Event Aktif
-          </div>
-          <div className="text-2xl font-bold text-emerald-900 dark:text-emerald-300">{activeEvents}</div>
-        </div>
-
-        <div className="p-4 rounded-2xl border border-amber-300/40 dark:border-amber-800/40 bg-amber-50/50 dark:bg-amber-950/20 shadow-sm space-y-1">
-          <div className="text-xs font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
-            <Users className="w-3.5 h-3.5" /> Target Peserta / Attendees
-          </div>
-          <div className="text-2xl font-bold text-amber-900 dark:text-amber-300">
-            {totalAttendees.toLocaleString('id-ID')}
-          </div>
-        </div>
-
-        <div className="p-4 rounded-2xl border border-accent/25 bg-accent-subtle shadow-sm space-y-1">
-          <div className="text-xs font-semibold text-accent dark:text-[#FFC46B] flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5" /> Akses Lisensi EO
-          </div>
-          <div className="text-sm font-bold text-accent dark:text-[#FFC46B]">
-            {actor.orgRole === 'OWNER' ? 'Ketua EO (All Access)' : 'Manajer Operasional'}
-          </div>
-        </div>
-      </div>
-
-      {/* Search & Filter Bar */}
-      <div className="bg-surface border border-border rounded-2xl p-4 shadow-sm flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-text-muted absolute left-3 top-3" />
-          <input
-            type="text"
-            placeholder="Cari nama event atau lokasi venue..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full text-xs rounded-xl border border-border pl-9 pr-3 py-2.5 bg-surface text-text focus:outline-none focus:ring-2 focus:ring-accent"
+      {initialEvents.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={<CalendarRange className="w-5 h-5" />}
+            title="Belum ada event"
+            description={
+              canManage
+                ? 'Buat event pertama Anda. Setelah itu susun divisi, undang panitia, dan buka pendaftaran volunteer.'
+                : 'Anda belum ditambahkan ke event mana pun. Hubungi pengelola EO Anda.'
+            }
+            action={
+              canManage && (
+                <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={openCreate}>
+                  Buat event pertama
+                </Button>
+              )
+            }
           />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="text-xs rounded-xl border border-border px-3 py-2.5 bg-surface font-medium text-text"
-          >
-            <option value="all">Semua Status</option>
-            <option value="ACTIVE">Aktif (ACTIVE)</option>
-            <option value="DRAFT">Draft</option>
-            <option value="ARCHIVED">Diarsipkan (ARCHIVED)</option>
-          </select>
-
-          <select
-            value={phaseFilter}
-            onChange={(e) => setPhaseFilter(e.target.value)}
-            className="text-xs rounded-xl border border-border px-3 py-2.5 bg-surface font-medium text-text"
-          >
-            <option value="all">Semua Fase</option>
-            <option value="PRE_EVENT">Pra-Event (Logistik)</option>
-            <option value="DAY_OF">Hari H (Operasional)</option>
-            <option value="POST_EVENT">Pasca-Event (Benefit)</option>
-          </select>
-        </div>
-      </div>
-
-      {/* Events Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {filteredEvents.map((ev) => {
-          const startDateStr = new Date(ev.startsAt).toLocaleDateString('id-ID', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-          });
-          const endDateStr = new Date(ev.endsAt).toLocaleDateString('id-ID', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-          });
-
-          return (
-            <div
-              key={ev.id}
-              className="bg-surface border border-border rounded-3xl p-5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between space-y-4 group"
-            >
-              <div className="space-y-3">
-                {/* Status & Phase Badges */}
-                <div className="flex items-center justify-between gap-2">
-                  <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                    {ev.status}
-                  </span>
-                  <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-accent-subtle text-accent dark:text-[#FFC46B] border border-accent/20">
-                    {ev.currentPhase === 'PRE_EVENT'
-                      ? 'Pra-Event'
-                      : ev.currentPhase === 'DAY_OF'
-                      ? 'Hari H'
-                      : 'Pasca-Event'}
-                  </span>
+        </Card>
+      ) : (
+        <>
+          {initialEvents.length > 3 && (
+            <SearchInput value={search} onChange={setSearch} placeholder="Cari nama event atau lokasi" className="max-w-sm" />
+          )}
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {filtered.map((ev) => (
+              <Card key={ev.id} className="flex flex-col p-5">
+                <div className="flex items-center gap-2">
+                  <StatusBadge status={ev.status} context="event" />
+                  <Badge tone="accent">{PHASE_LABEL[ev.currentPhase] || ev.currentPhase}</Badge>
                 </div>
+                <Link
+                  href={`/${orgSlug}/events/${ev.id}/overview`}
+                  className="mt-3 text-base font-semibold leading-snug text-text hover:text-accent"
+                >
+                  {ev.name}
+                </Link>
+                {ev.description && <p className="mt-1 line-clamp-2 text-[13px] text-text-muted">{ev.description}</p>}
 
-                {/* Event Title & Description */}
-                <div>
-                  <h3 className="text-lg font-bold text-text group-hover:text-accent transition-colors">
-                    {ev.name}
-                  </h3>
-                  <p className="text-xs text-text-muted line-clamp-2 mt-1">
-                    {ev.description || 'Tidak ada deskripsi event.'}
-                  </p>
-                </div>
-
-                {/* Location & Dates */}
-                <div className="space-y-1.5 text-xs text-text-muted pt-2 border-t border-border">
+                <dl className="mt-4 space-y-1.5 text-[13px] text-text-muted">
                   <div className="flex items-center gap-2">
-                    <Calendar className="w-3.5 h-3.5 text-accent flex-shrink-0" />
+                    <CalendarDays className="w-4 h-4 text-text-subtle flex-shrink-0" />
                     <span>
-                      {startDateStr} - {endDateStr}
+                      {formatDate(ev.startsAt)} – {formatDate(ev.endsAt)}
                     </span>
                   </div>
                   {ev.venueName && (
                     <div className="flex items-center gap-2">
-                      <MapPin className="w-3.5 h-3.5 text-accent flex-shrink-0" />
+                      <MapPin className="w-4 h-4 text-text-subtle flex-shrink-0" />
                       <span className="truncate">{ev.venueName}</span>
                     </div>
                   )}
-                </div>
+                </dl>
 
-                {/* Metrics Stats */}
-                <div className="grid grid-cols-3 gap-2 bg-surface-muted p-2.5 rounded-2xl border border-border text-center text-xs">
-                  <div>
-                    <div className="text-[10px] text-text-muted font-medium">Divisi</div>
-                    <div className="font-bold text-text mt-0.5">{ev.divisionsCount}</div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] text-text-muted font-medium">Panitia</div>
-                    <div className="font-bold text-text mt-0.5">{ev.committeeCount}</div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] text-text-muted font-medium">Volunteer</div>
-                    <div className="font-bold text-accent dark:text-[#FFC46B] mt-0.5">
-                      {ev.volunteersCount}
+                <div className="mt-4 grid grid-cols-3 divide-x divide-border rounded-lg border border-border text-center">
+                  {[
+                    ['Divisi', ev.divisionsCount],
+                    ['Panitia', ev.committeeCount],
+                    ['Volunteer', ev.volunteersCount],
+                  ].map(([label, n]) => (
+                    <div key={label} className="py-2">
+                      <div className="text-sm font-semibold tabular-nums">{n}</div>
+                      <div className="text-[11px] text-text-muted">{label}</div>
                     </div>
-                  </div>
+                  ))}
                 </div>
-              </div>
 
-              {/* Actions */}
-              <div className="flex items-center justify-between gap-2 pt-3 border-t border-border">
-                {isOwnerOrAdmin && (
-                  <button
-                    onClick={() => openEditModal(ev)}
-                    className="p-2 text-text-muted hover:text-accent hover:bg-surface-muted rounded-xl border border-border transition-colors text-xs font-semibold flex items-center gap-1.5"
-                    title="Rincian & Edit Event"
+                <div className="mt-4 flex items-center justify-between gap-2 pt-1">
+                  {canManage ? (
+                    <Button variant="ghost" size="sm" icon={<Pencil className="w-3.5 h-3.5" />} onClick={() => openEdit(ev)}>
+                      Ubah
+                    </Button>
+                  ) : (
+                    <span />
+                  )}
+                  <Link
+                    href={`/${orgSlug}/events/${ev.id}/overview`}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[13px] font-medium text-white hover:bg-accent-hover"
                   >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Edit</span>
-                  </button>
+                    Buka event <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+              </Card>
+            ))}
+          </div>
+          {filtered.length === 0 && (
+            <p className="text-sm text-text-muted">Tidak ada event yang cocok dengan “{search}”.</p>
+          )}
+        </>
+      )}
+
+      <Modal
+        open={!!modal}
+        onClose={closeModal}
+        title={modal?.mode === 'edit' ? 'Ubah event' : 'Buat event'}
+        description={modal?.mode === 'create' ? 'Tahap pra-event, hari H, dan pasca-event dibuat otomatis dari tanggal ini.' : undefined}
+        size="lg"
+        footer={
+          <>
+            <Button onClick={closeModal}>Batal</Button>
+            <Button variant="primary" type="submit" form="event-form" loading={saving}>
+              {modal?.mode === 'edit' ? 'Simpan perubahan' : 'Buat event'}
+            </Button>
+          </>
+        }
+      >
+        <form id="event-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
+          <Field label="Nama event" required className="sm:col-span-2">
+            {(id) => (
+              <input id={id} value={form.name} onChange={set('name')} className="input" placeholder="Festival Musik 2027" autoFocus />
+            )}
+          </Field>
+          <Field label="Deskripsi" className="sm:col-span-2">
+            {(id) => <textarea id={id} rows={2} value={form.description} onChange={set('description')} className="input" />}
+          </Field>
+          <Field label="Mulai" required>
+            {(id) => <input id={id} type="datetime-local" value={form.startsAt} onChange={set('startsAt')} className="input" />}
+          </Field>
+          <Field label="Selesai" required>
+            {(id) => <input id={id} type="datetime-local" value={form.endsAt} onChange={set('endsAt')} className="input" />}
+          </Field>
+          <Field label="Nama venue">
+            {(id) => <input id={id} value={form.venueName} onChange={set('venueName')} className="input" />}
+          </Field>
+          <Field label="Target pengunjung">
+            {(id) => (
+              <input id={id} type="number" min={0} value={form.expectedAttendees} onChange={set('expectedAttendees')} className="input" />
+            )}
+          </Field>
+          <Field label="Alamat venue" className="sm:col-span-2">
+            {(id) => <input id={id} value={form.venueAddress} onChange={set('venueAddress')} className="input" />}
+          </Field>
+          {modal?.mode === 'edit' && (
+            <>
+              <Field label="Status">
+                {(id) => (
+                  <select id={id} value={form.status} onChange={set('status')} className="input">
+                    <option value="DRAFT">Draft</option>
+                    <option value="ACTIVE">Aktif</option>
+                    <option value="ARCHIVED">Diarsipkan</option>
+                  </select>
                 )}
-
-                <Link
-                  href={`/${orgSlug}/events/${ev.id}/overview`}
-                  className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-sm transition-all ml-auto"
-                >
-                  <span>Kelola Event</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </Link>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Modal Buat Event Baru */}
-      {isCreateModalOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-border space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="text-base font-bold text-text">Buat Event EO Baru</h3>
-              <button
-                onClick={() => setIsCreateModalOpen(false)}
-                className="text-text-muted hover:text-text p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {createErrorMessage && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                <span>{createErrorMessage}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleCreateEvent} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-text mb-1">Nama Event *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Contoh: Concert Music Fest 2026"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Deskripsi Event</label>
-                <textarea
-                  rows={2}
-                  placeholder="Deskripsi singkat mengenai event ini..."
-                  value={newDescription}
-                  onChange={(e) => setNewDescription(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-text mb-1">Nama Lokasi / Venue</label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: GBK Senayan"
-                    value={newVenueName}
-                    onChange={(e) => setNewVenueName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-text mb-1">Target Peserta</label>
-                  <input
-                    type="number"
-                    placeholder="1000"
-                    value={newAttendees}
-                    onChange={(e) => setNewAttendees(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-text mb-1">Tanggal & Waktu Mulai *</label>
-                  <input
-                    type="datetime-local"
-                    required
-                    value={newStartsAt}
-                    onChange={(e) => setNewStartsAt(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-text mb-1">Tanggal & Waktu Selesai *</label>
-                  <input
-                    type="datetime-local"
-                    required
-                    value={newEndsAt}
-                    onChange={(e) => setNewEndsAt(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setIsCreateModalOpen(false)}
-                  className="px-4 py-2 bg-surface-muted hover:bg-border text-text font-semibold rounded-xl"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="px-5 py-2 bg-accent hover:bg-accent-hover text-white font-bold rounded-xl disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Membuat Event...' : 'Buat Event'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Edit & Rincian Event */}
-      {editingEvent && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-border space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="text-base font-bold text-text">Rincian & Pengaturan Event</h3>
-              <button
-                onClick={() => setEditingEvent(null)}
-                className="text-text-muted hover:text-text p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {editErrorMessage && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                <span>{editErrorMessage}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleUpdateEvent} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-text mb-1">Nama Event *</label>
-                <input
-                  type="text"
-                  required
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Deskripsi Event</label>
-                <textarea
-                  rows={2}
-                  value={editDescription}
-                  onChange={(e) => setEditDescription(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-text mb-1">Status Event</label>
-                  <select
-                    value={editStatus}
-                    onChange={(e) => setEditStatus(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  >
-                    <option value="ACTIVE">ACTIVE (Aktif Berjalan)</option>
-                    <option value="DRAFT">DRAFT</option>
-                    <option value="ARCHIVED">ARCHIVED (Diarsipkan)</option>
+              </Field>
+              <Field label="Fase saat ini">
+                {(id) => (
+                  <select id={id} value={form.currentPhase} onChange={set('currentPhase')} className="input">
+                    {Object.entries(PHASE_LABEL).map(([v, l]) => (
+                      <option key={v} value={v}>
+                        {l}
+                      </option>
+                    ))}
                   </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-text mb-1">Fase Siklus Acara</label>
-                  <select
-                    value={editPhase}
-                    onChange={(e) => setEditPhase(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  >
-                    <option value="PRE_EVENT">Pra-Event (Logistik)</option>
-                    <option value="DAY_OF">Hari H (Operasional)</option>
-                    <option value="POST_EVENT">Pasca-Event (Benefit)</option>
-                    <option value="CLOSED">Selesai (Closed)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-text mb-1">Nama Venue</label>
-                  <input
-                    type="text"
-                    value={editVenueName}
-                    onChange={(e) => setEditVenueName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-text mb-1">Target Peserta</label>
-                  <input
-                    type="number"
-                    value={editAttendees}
-                    onChange={(e) => setEditAttendees(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-text mb-1">Waktu Mulai</label>
-                  <input
-                    type="datetime-local"
-                    value={editStartsAt}
-                    onChange={(e) => setEditStartsAt(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-text mb-1">Waktu Selesai</label>
-                  <input
-                    type="datetime-local"
-                    value={editEndsAt}
-                    onChange={(e) => setEditEndsAt(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setEditingEvent(null)}
-                  className="px-4 py-2 bg-surface-muted hover:bg-border text-text font-semibold rounded-xl"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isEditSubmitting}
-                  className="px-5 py-2 bg-accent hover:bg-accent-hover text-white font-bold rounded-xl disabled:opacity-50"
-                >
-                  {isEditSubmitting ? 'Menyimpan...' : 'Simpan Perubahan'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+                )}
+              </Field>
+            </>
+          )}
+          {error && (
+            <p className="sm:col-span-2 rounded-lg bg-danger-subtle px-3 py-2 text-[13px] text-danger" role="alert">
+              {error}
+            </p>
+          )}
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import React from 'react';
 import { getCurrentActor } from '@/lib/auth/session';
+import { requireRead } from '@/lib/auth/guard';
 import { prisma } from '@eventops/db';
 import { SponsorsClient } from '@/components/features/SponsorsClient';
 
@@ -12,8 +13,10 @@ interface SponsorsPageProps {
 
 export default async function SponsorsPage({ params }: SponsorsPageProps) {
   const actor = await getCurrentActor(params.orgSlug, params.eventId);
+  requireRead(actor, 'sponsor', params.eventId);
   const rawSponsors = await prisma.sponsor.findMany({
-    where: { eventId: params.eventId },
+    // External sponsor reps only see their own sponsor record.
+    where: { eventId: params.eventId, ...(actor.eventRole === 'SPONSOR_REP' ? { id: actor.sponsorId || '' } : {}) },
     include: {
       deliverables: true,
     },

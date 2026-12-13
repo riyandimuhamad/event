@@ -37,13 +37,19 @@ export class DivisionService {
       throw new Error('FORBIDDEN');
     }
 
+    const code = data.code.trim().toUpperCase();
+    const duplicate = await prisma.division.findFirst({ where: { eventId, code } });
+    if (duplicate) {
+      throw new Error(`Kode divisi ${code} sudah dipakai divisi ${duplicate.name}`);
+    }
+
     return prisma.$transaction(async (tx) => {
       const division = await tx.division.create({
         data: {
           organizationId: actor.organizationId,
           eventId,
           name: data.name,
-          code: data.code.toUpperCase(),
+          code,
           description: data.description,
           headUserId: data.headUserId,
         },
@@ -76,6 +82,70 @@ export class DivisionService {
     });
   }
 
+  public static async updateDivision(
+    actor: Actor,
+    divisionId: string,
+    data: { name?: string; description?: string | null; headUserId?: string | null }
+  ) {
+    const division = await prisma.division.findFirst({
+      where: withOrgScope(actor.organizationId, { id: divisionId, deletedAt: null }),
+    });
+    if (!division) throw new Error('NOT_FOUND');
+    if (
+      !RbacGuard.can(actor, 'write', 'division', {
+        organizationId: actor.organizationId,
+        eventId: division.eventId,
+        divisionId: division.id,
+      })
+    ) {
+      throw new Error('FORBIDDEN');
+    }
+
+    return prisma.$transaction(async (tx) => {
+      const headChanged = data.headUserId !== undefined && data.headUserId !== division.headUserId;
+
+      const updated = await tx.division.update({
+        where: { id: division.id },
+        data: {
+          name: data.name?.trim() || division.name,
+          description: data.description !== undefined ? data.description : division.description,
+          headUserId: data.headUserId !== undefined ? data.headUserId : division.headUserId,
+        },
+      });
+
+      // Rule B2: exactly one active HEAD per division.
+      if (headChanged) {
+        await tx.divisionMember.updateMany({
+          where: { divisionId: division.id, role: 'HEAD' },
+          data: { role: 'MEMBER' },
+        });
+        if (data.headUserId) {
+          await tx.divisionMember.upsert({
+            where: { divisionId_userId: { divisionId: division.id, userId: data.headUserId } },
+            update: { role: 'HEAD' },
+            create: { divisionId: division.id, userId: data.headUserId, role: 'HEAD' },
+          });
+        }
+      }
+
+      await AuditLogger.log(
+        {
+          organizationId: actor.organizationId,
+          eventId: division.eventId,
+          actorId: actor.userId,
+          action: 'division.updated',
+          entityType: 'Division',
+          entityId: division.id,
+          before: { name: division.name, headUserId: division.headUserId },
+          after: { name: updated.name, headUserId: updated.headUserId },
+        },
+        tx
+      );
+
+      return updated;
+    });
+  }
+
   public static async softDeleteDivision(actor: Actor, divisionId: string) {
     const division = await prisma.division.findFirst({
       where: withOrgScope(actor.organizationId, { id: divisionId, deletedAt: null }),
@@ -92,6 +162,9 @@ export class DivisionService {
     });
 
     if (!division) throw new Error('NOT_FOUND');
+    if (!RbacGuard.can(actor, 'write', 'division', { organizationId: actor.organizationId, eventId: division.eventId })) {
+      throw new Error('FORBIDDEN');
+    }
 
     // Rule B2: Divisi tidak boleh dihapus jika masih memiliki committee, volunteer, atau kebutuhan terbuka.
     const { committeeMembers, volunteers, requisitionsFrom, requisitionsTo } = division._count;

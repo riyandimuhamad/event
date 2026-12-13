@@ -2,9 +2,10 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, Users2, Shield, HeartHandshake, GitPullRequestDraft, Trash2, X, AlertCircle } from 'lucide-react';
+import { Plus, Network, Pencil, Trash2 } from 'lucide-react';
 import { Actor } from '@eventops/shared';
-import { t } from '@/lib/i18n';
+import { Avatar, Button, Card, EmptyState, Field, Modal, PageHeader, apiRequest } from '@/components/ui/kit';
+import { useToast } from '@/components/ui/Toast';
 
 interface DivisionData {
   id: string;
@@ -35,297 +36,256 @@ interface DivisionsClientProps {
   eventId: string;
 }
 
-export function DivisionsClient({
-  initialDivisions,
-  users,
-  actor,
-  orgSlug,
-  eventId,
-}: DivisionsClientProps) {
+const EMPTY = { name: '', code: '', description: '', headUserId: '' };
+
+export function DivisionsClient({ initialDivisions, users, actor, orgSlug, eventId }: DivisionsClientProps) {
   const router = useRouter();
-  const [divisions, setDivisions] = useState<DivisionData[]>(initialDivisions);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [name, setName] = useState('');
-  const [code, setCode] = useState('');
-  const [description, setDescription] = useState('');
-  const [headUserId, setHeadUserId] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const toast = useToast();
+  const [modal, setModal] = useState<{ mode: 'create' } | { mode: 'edit'; division: DivisionData } | null>(null);
+  const [form, setForm] = useState(EMPTY);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const canManage = actor.orgRole === 'OWNER' || actor.eventRole === 'EVENT_MANAGER';
+  const divisions = initialDivisions;
+  const qs = `orgSlug=${orgSlug}&eventId=${eventId}`;
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openCreate = () => {
+    setForm(EMPTY);
+    setError(null);
+    setModal({ mode: 'create' });
+  };
+
+  const openEdit = (d: DivisionData) => {
+    setForm({ name: d.name, code: d.code, description: d.description || '', headUserId: d.headUserId || '' });
+    setError(null);
+    setModal({ mode: 'edit', division: d });
+  };
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSubmitting(true);
-    setErrorMessage(null);
+    setError(null);
+    if (!form.name.trim()) return setError('Nama divisi wajib diisi');
+    if (modal?.mode === 'create' && !/^[A-Za-z]{2,6}$/.test(form.code.trim()))
+      return setError('Kode divisi 2–6 huruf, misalnya LOG atau ACR');
 
+    setSaving(true);
     try {
-      const res = await fetch(`/api/v1/divisions?orgSlug=${orgSlug}&eventId=${eventId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name,
-          code,
-          description,
-          headUserId: headUserId || undefined,
-        }),
-      });
-
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error?.message || 'Gagal membuat divisi');
+      if (modal?.mode === 'edit') {
+        await apiRequest(`/api/v1/divisions/${modal.division.id}?${qs}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ name: form.name, description: form.description || null, headUserId: form.headUserId }),
+        });
+        toast.success('Divisi diperbarui');
+      } else {
+        await apiRequest(`/api/v1/divisions?${qs}`, {
+          method: 'POST',
+          body: JSON.stringify({
+            name: form.name.trim(),
+            code: form.code.trim(),
+            description: form.description.trim() || undefined,
+            headUserId: form.headUserId || undefined,
+          }),
+        });
+        toast.success('Divisi ditambahkan');
       }
-
-      setIsModalOpen(false);
-      setName('');
-      setCode('');
-      setDescription('');
-      setHeadUserId('');
+      setModal(null);
       router.refresh();
-      // Optimistic update
-      const newDiv: DivisionData = {
-        ...json.data,
-        headUser: users.find((u) => u.id === headUserId) || null,
-        _count: {
-          committeeMembers: 0,
-          volunteers: 0,
-          requisitionsFrom: 0,
-          requisitionsTo: 0,
-        },
-      };
-      setDivisions((prev) => [...prev, newDiv]);
-    } catch (err: unknown) {
-      setErrorMessage((err as Error).message);
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
-      setIsSubmitting(false);
+      setSaving(false);
     }
   };
 
-  const handleDelete = async (division: DivisionData) => {
-    const totalDeps =
-      division._count.committeeMembers +
-      division._count.volunteers +
-      division._count.requisitionsFrom +
-      division._count.requisitionsTo;
-
-    if (totalDeps > 0) {
-      alert(
-        `[Aturan B2] Divisi ${division.name} tidak dapat dihapus karena masih memiliki relasi aktif:\n- Panitia: ${division._count.committeeMembers} orang\n- Relawan: ${division._count.volunteers} orang\n- Kebutuhan: ${division._count.requisitionsFrom + division._count.requisitionsTo} aktif.\n\nPindahkan atau selesaikan relasi terlebih dahulu.`
+  const remove = async (d: DivisionData) => {
+    const deps = d._count.committeeMembers + d._count.volunteers + d._count.requisitionsFrom + d._count.requisitionsTo;
+    if (deps > 0) {
+      toast.error(
+        'Divisi belum bisa dihapus',
+        `Masih ada ${d._count.committeeMembers} panitia, ${d._count.volunteers} volunteer, dan ${
+          d._count.requisitionsFrom + d._count.requisitionsTo
+        } kebutuhan terbuka. Pindahkan atau selesaikan dulu.`
       );
       return;
     }
-
-    if (!confirm(`Hapus divisi ${division.name} (${division.code})?`)) return;
-
+    const ok = await toast.confirm({
+      title: `Hapus divisi ${d.name}?`,
+      message: 'Divisi akan dinonaktifkan dan tidak muncul lagi di daftar.',
+      confirmLabel: 'Hapus divisi',
+      tone: 'danger',
+    });
+    if (!ok) return;
     try {
-      const res = await fetch(`/api/v1/divisions/${division.id}?orgSlug=${orgSlug}&eventId=${eventId}`, {
-        method: 'DELETE',
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || 'Gagal menghapus divisi');
-
-      setDivisions((prev) => prev.filter((d) => d.id !== division.id));
+      await apiRequest(`/api/v1/divisions/${d.id}?${qs}`, { method: 'DELETE' });
+      toast.success('Divisi dihapus');
       router.refresh();
-    } catch (err: unknown) {
-      alert((err as Error).message);
+    } catch (err) {
+      toast.error('Gagal menghapus divisi', (err as Error).message);
     }
   };
 
   return (
     <div className="space-y-6">
-      {/* Header with Title and Add Button */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-text">{t('nav.divisions')}</h1>
-          <p className="text-text-muted text-sm mt-0.5">
-            Unit kerja operasional dalam pelaksanaan event ({divisions.length} divisi aktif)
-          </p>
-        </div>
+      <PageHeader
+        title="Divisi"
+        description="Struktur tim event. Setiap divisi punya satu kepala yang menyetujui kebutuhan dan volunteer."
+        actions={
+          canManage && (
+            <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={openCreate}>
+              Tambah divisi
+            </Button>
+          )
+        }
+      />
 
-        {canManage && (
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="px-4 py-2.5 bg-accent hover:bg-accent-hover text-white text-xs font-bold rounded-xl flex items-center gap-2 shadow-sm transition-all"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Tambah Divisi Baru</span>
-          </button>
+      <Card className="overflow-hidden">
+        {divisions.length === 0 ? (
+          <EmptyState
+            icon={<Network className="w-5 h-5" />}
+            title="Belum ada divisi"
+            description="Contoh divisi: Acara, Logistik, Konsumsi, Humas. Tunjuk kepala divisi agar alur approval berjalan."
+            action={
+              canManage && (
+                <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={openCreate}>
+                  Tambah divisi pertama
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>Divisi</th>
+                  <th>Kepala divisi</th>
+                  <th className="text-right">Panitia</th>
+                  <th className="text-right">Volunteer</th>
+                  <th className="text-right">Kebutuhan terbuka</th>
+                  {canManage && <th className="w-24" />}
+                </tr>
+              </thead>
+              <tbody>
+                {divisions.map((d) => (
+                  <tr key={d.id}>
+                    <td className="min-w-[220px]">
+                      <div className="flex items-center gap-2">
+                        <span className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[11px] text-text-muted">
+                          {d.code}
+                        </span>
+                        <span className="font-medium">{d.name}</span>
+                      </div>
+                      {d.description && <p className="mt-0.5 text-xs text-text-muted line-clamp-1">{d.description}</p>}
+                    </td>
+                    <td>
+                      {d.headUser ? (
+                        <span className="flex items-center gap-2">
+                          <Avatar name={d.headUser.fullName} size={24} />
+                          <span className="whitespace-nowrap">{d.headUser.fullName}</span>
+                        </span>
+                      ) : (
+                        <span className="text-xs text-warning">Belum ditunjuk</span>
+                      )}
+                    </td>
+                    <td className="text-right tabular-nums">{d._count.committeeMembers}</td>
+                    <td className="text-right tabular-nums">{d._count.volunteers}</td>
+                    <td className="text-right tabular-nums">{d._count.requisitionsFrom + d._count.requisitionsTo}</td>
+                    {canManage && (
+                      <td>
+                        <div className="flex justify-end gap-1">
+                          <Button variant="ghost" size="sm" aria-label={`Ubah ${d.name}`} onClick={() => openEdit(d)}>
+                            <Pencil className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button variant="ghost" size="sm" aria-label={`Hapus ${d.name}`} onClick={() => remove(d)}>
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-      </div>
+      </Card>
 
-      {/* Grid of Division Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {divisions.map((d) => (
-          <div
-            key={d.id}
-            className="bg-surface border border-border rounded-2xl p-5 shadow-sm space-y-4 hover:border-accent/40 transition-colors flex flex-col justify-between"
-          >
-            <div>
-              <div className="flex items-start justify-between">
-                <div>
-                  <span className="font-mono text-xs font-bold text-accent bg-accent-subtle px-2.5 py-0.5 rounded-lg border border-accent/25">
-                    {d.code}
-                  </span>
-                  <h2 className="text-lg font-bold text-text mt-2">{d.name}</h2>
-                </div>
-                {canManage && (
-                  <button
-                    onClick={() => handleDelete(d)}
-                    title="Hapus Divisi"
-                    className="p-1.5 text-text-muted hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              <p className="text-xs text-text-muted mt-2 line-clamp-2">
-                {d.description || 'Tidak ada deskripsi.'}
-              </p>
-            </div>
-
-            <div className="pt-3 border-t border-border space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-text-muted flex items-center gap-1.5">
-                  <Shield className="w-3.5 h-3.5 text-accent" />
-                  Kepala Divisi:
-                </span>
-                <span className="font-semibold text-text">
-                  {d.headUser?.fullName || 'Belum Ditunjuk'}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-text-muted flex items-center gap-1.5">
-                  <Users2 className="w-3.5 h-3.5 text-text-muted" />
-                  Panitia Inti:
-                </span>
-                <span className="font-bold text-text tabular-nums">
-                  {d._count.committeeMembers} orang
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-text-muted flex items-center gap-1.5">
-                  <HeartHandshake className="w-3.5 h-3.5 text-text-muted" />
-                  Volunteer:
-                </span>
-                <span className="font-bold text-text tabular-nums">
-                  {d._count.volunteers} orang
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-text-muted flex items-center gap-1.5">
-                  <GitPullRequestDraft className="w-3.5 h-3.5 text-text-muted" />
-                  Kebutuhan Aktif:
-                </span>
-                <span className="font-bold text-text tabular-nums">
-                  {d._count.requisitionsFrom + d._count.requisitionsTo} aktif
-                </span>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Modal Tambah Divisi */}
-      {isModalOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-2xl max-w-md w-full p-6 shadow-xl border border-border space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="text-base font-bold text-text">Tambah Divisi Baru</h3>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="text-text-muted hover:text-text p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {errorMessage && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                <span>{errorMessage}</span>
-              </div>
+      <Modal
+        open={!!modal}
+        onClose={() => setModal(null)}
+        title={modal?.mode === 'edit' ? 'Ubah divisi' : 'Tambah divisi'}
+        footer={
+          <>
+            <Button onClick={() => setModal(null)}>Batal</Button>
+            <Button variant="primary" type="submit" form="division-form" loading={saving}>
+              Simpan
+            </Button>
+          </>
+        }
+      >
+        <form id="division-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-[1fr_120px]" noValidate>
+          <Field label="Nama divisi" required>
+            {(id) => (
+              <input
+                id={id}
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                className="input"
+                placeholder="Logistik & Perlengkapan"
+                autoFocus
+              />
             )}
-
-            <form onSubmit={handleCreate} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-text mb-1">Nama Divisi *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Contoh: Divisi Keamanan & Crowd Control"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Kode Divisi (2-4 Huruf) *</label>
-                <input
-                  type="text"
-                  required
-                  maxLength={5}
-                  placeholder="Contoh: SEC"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.toUpperCase())}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text uppercase font-mono focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Kepala Divisi (Opsional)</label>
-                <select
-                  value={headUserId}
-                  onChange={(e) => setHeadUserId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                >
-                  <option value="">-- Pilih Kepala Divisi --</option>
-                  {users.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.fullName} ({u.email})
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[11px] text-text-muted mt-1">
-                  Pilih penanggung jawab utama yang akan memimpin divisi ini.
-                </p>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Deskripsi Tugas</label>
-                <textarea
-                  rows={2}
-                  placeholder="Tanggung jawab dan ruang lingkup divisi..."
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 bg-surface-muted hover:bg-border text-text font-semibold rounded-xl"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="px-4 py-2 bg-accent hover:bg-accent-hover text-white font-bold rounded-xl disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Menyimpan...' : 'Simpan Divisi'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+          </Field>
+          <Field label="Kode" required hint={modal?.mode === 'edit' ? 'Tidak bisa diubah' : undefined}>
+            {(id) => (
+              <input
+                id={id}
+                value={form.code}
+                onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
+                className="input font-mono uppercase"
+                placeholder="LOG"
+                maxLength={6}
+                disabled={modal?.mode === 'edit'}
+              />
+            )}
+          </Field>
+          <Field label="Kepala divisi" className="sm:col-span-2" hint="Kepala divisi menyetujui kebutuhan yang masuk ke divisinya.">
+            {(id) => (
+              <select
+                id={id}
+                value={form.headUserId}
+                onChange={(e) => setForm({ ...form, headUserId: e.target.value })}
+                className="input"
+              >
+                <option value="">Belum ditunjuk</option>
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.fullName}
+                    {u.email ? ` · ${u.email}` : ''}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <Field label="Deskripsi" className="sm:col-span-2">
+            {(id) => (
+              <textarea
+                id={id}
+                rows={2}
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                className="input"
+              />
+            )}
+          </Field>
+          {error && (
+            <p className="sm:col-span-2 rounded-lg bg-danger-subtle px-3 py-2 text-[13px] text-danger" role="alert">
+              {error}
+            </p>
+          )}
+        </form>
+      </Modal>
     </div>
   );
 }

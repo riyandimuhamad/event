@@ -1,34 +1,39 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  Search,
-  CheckCircle2,
-  XCircle,
-  Clock,
-  QrCode,
-  Users,
-  UserCheck,
-  UserX,
-  Printer,
-  Sparkles,
-  Shirt,
-  Calendar,
-  Building,
   Plus,
-  Trash2,
-  X,
-  AlertCircle,
-  Pencil,
-  Upload,
   FileSpreadsheet,
-  Download,
+  HeartHandshake,
+  Pencil,
+  Trash2,
+  IdCard,
   Check,
+  X,
+  Clock,
+  CalendarClock,
 } from 'lucide-react';
-import { StatusBadge } from '@/components/ui/StatusBadge';
 import { Actor } from '@eventops/shared';
-import { t } from '@/lib/i18n';
+import {
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  Modal,
+  PageHeader,
+  SearchInput,
+  StatCard,
+  Tabs,
+  Badge,
+  Progress,
+  apiRequest,
+  formatDate,
+} from '@/components/ui/kit';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import { useToast } from '@/components/ui/Toast';
+import { VolunteerIdCard } from './volunteer-id-card';
+import { VolunteerImportModal } from './volunteer-import-modal';
 
 interface VolunteerData {
   id: string;
@@ -44,83 +49,48 @@ interface VolunteerData {
     id: string;
     status: string;
     checkedInAt: string | null;
-    shift: { name: string; startsAt: string; endsAt: string };
+    shift: { id: string; name: string; startsAt: string; endsAt: string };
   }>;
+}
+
+interface ShiftData {
+  id: string;
+  name: string;
+  divisionId: string;
+  divisionName?: string;
+  startsAt: string;
+  endsAt: string;
+  capacity?: number | null;
+  assigned?: number;
 }
 
 interface VolunteersClientProps {
   initialVolunteers: VolunteerData[];
   divisions: Array<{ id: string; name: string; code: string }>;
-  availableShifts?: Array<{ id: string; name: string; divisionId: string; divisionName?: string; startsAt: string; endsAt: string }>;
+  availableShifts?: ShiftData[];
   actor: Actor;
   orgSlug: string;
   eventId: string;
+  eventName?: string;
 }
 
-function parseCsv(text: string): { headers: string[]; rows: Array<Record<string, string>> } {
-  const lines = text.split(/\r\n|\n/).map((l) => l.trim()).filter((l) => l.length > 0);
-  if (lines.length === 0) return { headers: [], rows: [] };
+const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
+const PAGE_SIZE = 50;
 
-  const parseLine = (line: string) => {
-    const result: string[] = [];
-    let current = '';
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const char = line[i];
-      if (char === '"') {
-        inQuotes = !inQuotes;
-      } else if (char === ',' && !inQuotes) {
-        result.push(current.trim().replace(/^"|"$/g, ''));
-        current = '';
-      } else {
-        current += char;
-      }
-    }
-    result.push(current.trim().replace(/^"|"$/g, ''));
-    return result;
-  };
+type VolForm = {
+  fullName: string;
+  divisionId: string;
+  shirtSize: string;
+  email: string;
+  phone: string;
+  shiftId: string;
+  registrationStatus: string;
+};
 
-  const headers = parseLine(lines[0]);
-  const rows: Array<Record<string, string>> = [];
-
-  for (let i = 1; i < lines.length; i++) {
-    const values = parseLine(lines[i]);
-    if (values.length === 0 || (values.length === 1 && !values[0])) continue;
-    const rowObj: Record<string, string> = {};
-    headers.forEach((h, idx) => {
-      rowObj[h] = values[idx] || '';
-    });
-    rows.push(rowObj);
-  }
-
-  return { headers, rows };
-}
-
-function autoDetectMapping(headers: string[]) {
-  const mapping = {
-    fullName: '',
-    email: '',
-    phone: '',
-    shirtSize: '',
-    division: '',
-  };
-
-  headers.forEach((h) => {
-    const lower = h.toLowerCase();
-    if (!mapping.fullName && (lower.includes('nama') || lower.includes('name'))) {
-      mapping.fullName = h;
-    } else if (!mapping.email && lower.includes('email')) {
-      mapping.email = h;
-    } else if (!mapping.phone && (lower.includes('phone') || lower.includes('hp') || lower.includes('wa') || lower.includes('telepon') || lower.includes('telp'))) {
-      mapping.phone = h;
-    } else if (!mapping.shirtSize && (lower.includes('kaos') || lower.includes('baju') || lower.includes('shirt') || lower.includes('size'))) {
-      mapping.shirtSize = h;
-    } else if (!mapping.division && (lower.includes('divisi') || lower.includes('minat') || lower.includes('pilihan') || lower.includes('role') || lower.includes('division'))) {
-      mapping.division = h;
-    }
-  });
-
-  return mapping;
+function shiftTime(s: { startsAt: string; endsAt: string }) {
+  const t = (d: string) =>
+    new Date(d).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
+  return `${formatDate(s.startsAt)}, ${t(s.startsAt)}–${t(s.endsAt)}`;
 }
 
 export function VolunteersClient({
@@ -130,1333 +100,734 @@ export function VolunteersClient({
   actor,
   orgSlug,
   eventId,
+  eventName = 'Event',
 }: VolunteersClientProps) {
   const router = useRouter();
-  const [volunteers, setVolunteers] = useState<VolunteerData[]>(initialVolunteers);
+  const toast = useToast();
+  const qs = `orgSlug=${orgSlug}&eventId=${eventId}`;
+
+  const [tab, setTab] = useState<'list' | 'shifts'>('list');
   const [search, setSearch] = useState('');
-  const [selectedDivision, setSelectedDivision] = useState<string>('all');
-  const [selectedStatus, setSelectedStatus] = useState<string>('all');
-  const [selectedPresence, setSelectedPresence] = useState<'all' | 'checked_in' | 'not_checked_in'>('all');
-  const [selectedVolunteerForIdCard, setSelectedVolunteerForIdCard] = useState<VolunteerData | null>(null);
-  const [isUpdating, setIsUpdating] = useState(false);
+  const [divisionFilter, setDivisionFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [presenceFilter, setPresenceFilter] = useState<'all' | 'in' | 'out'>('all');
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  // New volunteer form state
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [newFullName, setNewFullName] = useState('');
-  const [newDivisionId, setNewDivisionId] = useState(divisions[0]?.id || '');
-  const [newShirtSize, setNewShirtSize] = useState('L');
-  const [newEmail, setNewEmail] = useState('');
-  const [newPhone, setNewPhone] = useState('');
-  const [newShiftId, setNewShiftId] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  // Edit volunteer form state
-  const [editingVolunteer, setEditingVolunteer] = useState<VolunteerData | null>(null);
-  const [editFullName, setEditFullName] = useState('');
-  const [editDivisionId, setEditDivisionId] = useState('');
-  const [editShirtSize, setEditShirtSize] = useState('L');
-  const [editEmail, setEditEmail] = useState('');
-  const [editPhone, setEditPhone] = useState('');
-  const [editRegistrationStatus, setEditRegistrationStatus] = useState('APPROVED');
-  const [editShiftId, setEditShiftId] = useState('');
-  const [isEditingSubmitting, setIsEditingSubmitting] = useState(false);
-  const [editErrorMessage, setEditErrorMessage] = useState<string | null>(null);
-
-  // Import CSV state
-  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
-  const [csvFileName, setCsvFileName] = useState('');
-  const [parsedRows, setParsedRows] = useState<Array<Record<string, string>>>([]);
-  const [headers, setHeaders] = useState<string[]>([]);
-  const [columnMapping, setColumnMapping] = useState({
+  const [modal, setModal] = useState<{ mode: 'create' } | { mode: 'edit'; vol: VolunteerData } | null>(null);
+  const [form, setForm] = useState<VolForm>({
     fullName: '',
+    divisionId: '',
+    shirtSize: 'L',
     email: '',
     phone: '',
-    shirtSize: '',
-    division: '',
+    shiftId: '',
+    registrationStatus: 'APPROVED',
   });
-  const [defaultImportStatus, setDefaultImportStatus] = useState<'PENDING' | 'APPROVED'>('PENDING');
-  const [isImporting, setIsImporting] = useState(false);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [importSuccessCount, setImportSuccessCount] = useState<number | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  const openEditModal = (vol: VolunteerData) => {
-    setEditingVolunteer(vol);
-    setEditFullName(vol.fullName);
-    setEditDivisionId(vol.divisionId || '');
-    setEditShirtSize(vol.shirtSize || 'L');
-    setEditEmail(vol.email || '');
-    setEditPhone(vol.phone || '');
-    setEditRegistrationStatus(vol.registrationStatus);
-    setEditShiftId(vol.shifts[0]?.shift ? (vol.shifts[0].shift as any).id || '' : '');
-    setEditErrorMessage(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [idCardVol, setIdCardVol] = useState<VolunteerData | null>(null);
+
+  const [shiftModal, setShiftModal] = useState(false);
+  const [shiftForm, setShiftForm] = useState({ name: '', divisionId: '', startsAt: '', endsAt: '', capacity: '' });
+  const [shiftError, setShiftError] = useState<string | null>(null);
+
+  const canManage =
+    actor.orgRole === 'OWNER' ||
+    actor.eventRole === 'EVENT_MANAGER' ||
+    actor.eventRole === 'DIVISION_HEAD' ||
+    actor.eventRole === 'COMMITTEE';
+  const canApprove = actor.orgRole === 'OWNER' || actor.eventRole === 'EVENT_MANAGER' || actor.eventRole === 'DIVISION_HEAD';
+  const canApproveVol = (v: VolunteerData) =>
+    canApprove && (actor.eventRole !== 'DIVISION_HEAD' || v.divisionId === actor.divisionId);
+
+  const volunteers = initialVolunteers;
+  const isCheckedIn = (v: VolunteerData) => v.shifts.some((s) => s.checkedInAt);
+
+  const stats = useMemo(
+    () => ({
+      total: volunteers.length,
+      approved: volunteers.filter((v) => v.registrationStatus === 'APPROVED').length,
+      pending: volunteers.filter((v) => v.registrationStatus === 'PENDING').length,
+      checkedIn: volunteers.filter(isCheckedIn).length,
+    }),
+    [volunteers]
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return volunteers.filter((v) => {
+      if (divisionFilter !== 'all' && (v.divisionId || 'none') !== divisionFilter) return false;
+      if (statusFilter !== 'all' && v.registrationStatus !== statusFilter) return false;
+      if (presenceFilter === 'in' && !isCheckedIn(v)) return false;
+      if (presenceFilter === 'out' && isCheckedIn(v)) return false;
+      if (!q) return true;
+      return (
+        v.fullName.toLowerCase().includes(q) ||
+        v.code.toLowerCase().includes(q) ||
+        (v.email || '').toLowerCase().includes(q)
+      );
+    });
+  }, [volunteers, search, divisionFilter, statusFilter, presenceFilter]);
+
+  const shiftOptions = (divisionId: string) =>
+    availableShifts.filter((s) => !divisionId || s.divisionId === divisionId);
+
+  /* ---------------------------------------------------------- volunteers */
+
+  const openCreate = () => {
+    setForm({
+      fullName: '',
+      divisionId: actor.eventRole === 'DIVISION_HEAD' ? actor.divisionId || '' : divisions[0]?.id || '',
+      shirtSize: 'L',
+      email: '',
+      phone: '',
+      shiftId: '',
+      registrationStatus: 'APPROVED',
+    });
+    setFormError(null);
+    setModal({ mode: 'create' });
   };
 
-  const handleCreateVolunteer = async (e: React.FormEvent) => {
+  const openEdit = (v: VolunteerData) => {
+    setForm({
+      fullName: v.fullName,
+      divisionId: v.divisionId || '',
+      shirtSize: v.shirtSize || 'L',
+      email: v.email || '',
+      phone: v.phone || '',
+      shiftId: v.shifts[0]?.shift.id || '',
+      registrationStatus: v.registrationStatus,
+    });
+    setFormError(null);
+    setModal({ mode: 'edit', vol: v });
+  };
+
+  const submitVolunteer = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSubmitting(true);
-    setErrorMessage(null);
+    setFormError(null);
+    if (!form.fullName.trim()) return setFormError('Nama lengkap wajib diisi');
+    if (form.email && !/^\S+@\S+\.\S+$/.test(form.email)) return setFormError('Format email tidak valid');
 
+    setSaving(true);
     try {
-      const res = await fetch(`/api/v1/volunteers?orgSlug=${orgSlug}&eventId=${eventId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: newFullName,
-          divisionId: newDivisionId || undefined,
-          shirtSize: newShirtSize,
-          email: newEmail || undefined,
-          phone: newPhone || undefined,
-          registrationStatus: 'APPROVED',
-          shiftId: newShiftId || undefined,
-        }),
-      });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || 'Gagal mendaftarkan volunteer');
-
-      setIsCreateModalOpen(false);
-      setNewFullName('');
-      setNewEmail('');
-      setNewPhone('');
-      router.refresh();
-
-      const newVol: VolunteerData = {
-        ...json.data,
-        shifts: [],
-        division: divisions.find((d) => d.id === newDivisionId) || null,
-      };
-      setVolunteers((prev) => [newVol, ...prev]);
-    } catch (err: unknown) {
-      setErrorMessage((err as Error).message);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleUpdateVolunteer = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingVolunteer) return;
-    setIsEditingSubmitting(true);
-    setEditErrorMessage(null);
-
-    try {
-      const res = await fetch(`/api/v1/volunteers/${editingVolunteer.id}?orgSlug=${orgSlug}&eventId=${eventId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: editFullName,
-          divisionId: editDivisionId || null,
-          shirtSize: editShirtSize,
-          email: editEmail || null,
-          phone: editPhone || null,
-          registrationStatus: editRegistrationStatus,
-          shiftId: editShiftId || null,
-        }),
-      });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || 'Gagal mengubah data volunteer');
-
-      setEditingVolunteer(null);
-      router.refresh();
-
-      const selectedShiftObj = availableShifts.find((s) => s.id === editShiftId);
-      const updatedVol: VolunteerData = {
-        ...editingVolunteer,
-        fullName: editFullName,
-        divisionId: editDivisionId || null,
-        division: divisions.find((d) => d.id === editDivisionId) || null,
-        shirtSize: editShirtSize,
-        email: editEmail || null,
-        phone: editPhone || null,
-        registrationStatus: editRegistrationStatus,
-        shifts: selectedShiftObj
-          ? [
-              {
-                id: editingVolunteer.shifts[0]?.id || 'vs-temp',
-                status: editingVolunteer.shifts[0]?.status || 'ASSIGNED',
-                checkedInAt: editingVolunteer.shifts[0]?.checkedInAt || null,
-                shift: {
-                  name: selectedShiftObj.name,
-                  startsAt: selectedShiftObj.startsAt,
-                  endsAt: selectedShiftObj.endsAt,
-                },
-              },
-            ]
-          : [],
-      };
-      setVolunteers((prev) => prev.map((v) => (v.id === editingVolunteer.id ? updatedVol : v)));
-    } catch (err: unknown) {
-      setEditErrorMessage((err as Error).message);
-    } finally {
-      setIsEditingSubmitting(false);
-    }
-  };
-
-  const handleDeleteVolunteer = async (volunteerId: string, fullName: string) => {
-    if (!confirm(`Hapus volunteer ${fullName}?`)) return;
-
-    try {
-      const res = await fetch(`/api/v1/volunteers/${volunteerId}?orgSlug=${orgSlug}&eventId=${eventId}`, {
-        method: 'DELETE',
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || 'Gagal menghapus volunteer');
-
-      setVolunteers((prev) => prev.filter((v) => v.id !== volunteerId));
-      router.refresh();
-    } catch (err: unknown) {
-      alert((err as Error).message);
-    }
-  };
-
-  // CSV Import File Handler
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setCsvFileName(file.name);
-    setImportError(null);
-    setImportSuccessCount(null);
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const text = event.target?.result as string;
-      if (text) {
-        const { headers: parsedHeaders, rows } = parseCsv(text);
-        setHeaders(parsedHeaders);
-        setParsedRows(rows);
-        setColumnMapping(autoDetectMapping(parsedHeaders));
-      }
-    };
-    reader.readAsText(file);
-  };
-
-  const handleImportSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (parsedRows.length === 0 || !columnMapping.fullName) {
-      setImportError('Mohon pilih kolom CSV yang dipetakan sebagai Nama Lengkap');
-      return;
-    }
-
-    setIsImporting(true);
-    setImportError(null);
-
-    try {
-      const volunteersToImport = parsedRows
-        .map((row) => {
-          const fullName = row[columnMapping.fullName] || '';
-          const email = columnMapping.email ? row[columnMapping.email] : undefined;
-          const phone = columnMapping.phone ? row[columnMapping.phone] : undefined;
-          const shirtSize = columnMapping.shirtSize ? row[columnMapping.shirtSize] : undefined;
-
-          let divisionId: string | undefined = undefined;
-          if (columnMapping.division && row[columnMapping.division]) {
-            const divText = row[columnMapping.division].toLowerCase();
-            const matchedDiv = divisions.find(
-              (d) =>
-                d.name.toLowerCase().includes(divText) ||
-                divText.includes(d.name.toLowerCase()) ||
-                d.code.toLowerCase() === divText
-            );
-            if (matchedDiv) divisionId = matchedDiv.id;
-          }
-
-          return {
-            fullName,
-            email: email || undefined,
-            phone: phone || undefined,
-            shirtSize: shirtSize || 'L',
-            divisionId,
-            registrationStatus: defaultImportStatus,
-          };
-        })
-        .filter((v) => v.fullName.trim().length > 0);
-
-      if (volunteersToImport.length === 0) {
-        throw new Error('Tidak ada baris data volunteer yang memiliki nama valid');
-      }
-
-      const res = await fetch(`/api/v1/volunteers/import?orgSlug=${orgSlug}&eventId=${eventId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ volunteers: volunteersToImport }),
-      });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || 'Gagal mengimpor volunteer');
-
-      const importedList = json.data?.volunteers || [];
-      setImportSuccessCount(importedList.length || volunteersToImport.length);
-      router.refresh();
-
-      if (importedList.length > 0) {
-        const formattedNewVolunteers: VolunteerData[] = importedList.map((v: any) => ({
-          ...v,
-          shifts: [],
-          division: divisions.find((d) => d.id === v.divisionId) || null,
-        }));
-        setVolunteers((prev) => [...formattedNewVolunteers, ...prev]);
-      }
-
-      setTimeout(() => {
-        setIsImportModalOpen(false);
-        setCsvFileName('');
-        setParsedRows([]);
-        setHeaders([]);
-        setImportSuccessCount(null);
-      }, 1500);
-    } catch (err: unknown) {
-      setImportError((err as Error).message);
-    } finally {
-      setIsImporting(false);
-    }
-  };
-
-  const handleDownloadTemplate = () => {
-    const templateContent =
-      'Nama Lengkap,Alamat Email,Nomor WhatsApp,Ukuran Kaos,Divisi Minat\nBudi Santoso,budi@example.com,08123456789,L,Logistik\nSiti Rahma,siti@example.com,08987654321,M,Acara';
-    const blob = new Blob([templateContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', 'template_import_volunteer_eventops.csv');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  // Statistics calculation
-  const totalVolunteers = volunteers.length;
-  const approvedCount = volunteers.filter((v) => v.registrationStatus === 'APPROVED').length;
-  const pendingCount = volunteers.filter((v) => v.registrationStatus === 'PENDING').length;
-  const checkedInCount = volunteers.filter((v) =>
-    v.shifts.some((s) => s.checkedInAt !== null)
-  ).length;
-
-  const filtered = volunteers.filter((v) => {
-    if (selectedDivision !== 'all' && v.divisionId !== selectedDivision) return false;
-    if (selectedStatus !== 'all' && v.registrationStatus !== selectedStatus) return false;
-
-    const isCheckedIn = v.shifts.some((s) => s.checkedInAt !== null);
-    if (selectedPresence === 'checked_in' && !isCheckedIn) return false;
-    if (selectedPresence === 'not_checked_in' && isCheckedIn) return false;
-
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      const matchName = v.fullName.toLowerCase().includes(q);
-      const matchCode = v.code.toLowerCase().includes(q);
-      const matchEmail = v.email ? v.email.toLowerCase().includes(q) : false;
-      if (!matchName && !matchCode && !matchEmail) return false;
-    }
-    return true;
-  });
-
-  const handleUpdateStatus = async (volunteerId: string, status: string) => {
-    setIsUpdating(true);
-    try {
-      const res = await fetch(
-        `/api/v1/volunteers/${volunteerId}/status?orgSlug=${orgSlug}&eventId=${eventId}`,
-        {
+      if (modal?.mode === 'edit') {
+        await apiRequest(`/api/v1/volunteers/${modal.vol.id}?${qs}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            fullName: form.fullName.trim(),
+            divisionId: form.divisionId || null,
+            shirtSize: form.shirtSize,
+            email: form.email.trim() || null,
+            phone: form.phone.trim() || null,
+            registrationStatus: form.registrationStatus,
+            shiftId: form.shiftId || null,
+          }),
+        });
+        toast.success('Data volunteer diperbarui');
+      } else {
+        await apiRequest(`/api/v1/volunteers?${qs}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status }),
-        }
-      );
-      if (!res.ok) {
-        const json = await res.json();
-        alert(json.error?.message || 'Gagal mengubah status volunteer');
-        return;
+          body: JSON.stringify({
+            fullName: form.fullName.trim(),
+            divisionId: form.divisionId || undefined,
+            shirtSize: form.shirtSize,
+            email: form.email.trim() || undefined,
+            phone: form.phone.trim() || undefined,
+            registrationStatus: 'APPROVED',
+            shiftId: form.shiftId || undefined,
+          }),
+        });
+        toast.success('Volunteer ditambahkan', form.fullName);
       }
-
-      setVolunteers((prev) =>
-        prev.map((v) => (v.id === volunteerId ? { ...v, registrationStatus: status } : v))
-      );
-
+      setModal(null);
       router.refresh();
-    } catch (e: unknown) {
-      alert((e as Error).message);
+    } catch (err) {
+      setFormError((err as Error).message);
     } finally {
-      setIsUpdating(false);
+      setSaving(false);
     }
   };
 
-  const isManagerOrOwner = actor.orgRole === 'OWNER' || actor.eventRole === 'EVENT_MANAGER';
+  const setStatus = async (v: VolunteerData, status: 'APPROVED' | 'REJECTED') => {
+    setBusyId(v.id);
+    try {
+      await apiRequest(`/api/v1/volunteers/${v.id}/status?${qs}`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      });
+      toast.success(status === 'APPROVED' ? `${v.fullName} diterima` : `${v.fullName} ditolak`);
+      router.refresh();
+    } catch (err) {
+      toast.error('Gagal mengubah status', (err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const remove = async (v: VolunteerData) => {
+    const ok = await toast.confirm({
+      title: `Hapus ${v.fullName}?`,
+      message: `Kode ${v.code} tidak akan dipakai ulang.`,
+      confirmLabel: 'Hapus',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await apiRequest(`/api/v1/volunteers/${v.id}?${qs}`, { method: 'DELETE' });
+      toast.success('Volunteer dihapus');
+      router.refresh();
+    } catch (err) {
+      toast.error('Gagal menghapus', (err as Error).message);
+    }
+  };
+
+  /* -------------------------------------------------------------- shifts */
+
+  const openShiftCreate = () => {
+    setShiftForm({ name: '', divisionId: divisions[0]?.id || '', startsAt: '', endsAt: '', capacity: '' });
+    setShiftError(null);
+    setShiftModal(true);
+  };
+
+  const submitShift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setShiftError(null);
+    if (!shiftForm.name.trim()) return setShiftError('Nama shift wajib diisi');
+    if (!shiftForm.startsAt || !shiftForm.endsAt) return setShiftError('Waktu mulai dan selesai wajib diisi');
+    if (new Date(shiftForm.endsAt) <= new Date(shiftForm.startsAt))
+      return setShiftError('Waktu selesai harus setelah waktu mulai');
+    setSaving(true);
+    try {
+      await apiRequest(`/api/v1/shifts?${qs}`, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: shiftForm.name.trim(),
+          divisionId: shiftForm.divisionId || undefined,
+          startsAt: new Date(shiftForm.startsAt).toISOString(),
+          endsAt: new Date(shiftForm.endsAt).toISOString(),
+          capacity: shiftForm.capacity ? Number(shiftForm.capacity) : undefined,
+        }),
+      });
+      toast.success('Shift dibuat');
+      setShiftModal(false);
+      router.refresh();
+    } catch (err) {
+      setShiftError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeShift = async (s: ShiftData) => {
+    const ok = await toast.confirm({
+      title: `Hapus ${s.name}?`,
+      message: s.assigned ? `${s.assigned} volunteer akan dilepas dari shift ini.` : undefined,
+      confirmLabel: 'Hapus shift',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await apiRequest(`/api/v1/shifts/${s.id}?${qs}`, { method: 'DELETE' });
+      toast.success('Shift dihapus');
+      router.refresh();
+    } catch (err) {
+      toast.error('Gagal menghapus shift', (err as Error).message);
+    }
+  };
+
+  /* -------------------------------------------------------------- render */
 
   return (
-    <div className="flex flex-col h-[calc(100vh-7rem)] gap-4">
-      {/* Title */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-text">
-            {t('volunteers.title')}
-          </h1>
-          <p className="text-text-muted text-sm mt-0.5">
-            {t('volunteers.subtitle')}
-          </p>
-        </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Volunteer"
+        description="Pendaftaran, seleksi, penempatan divisi, dan shift kerja."
+        actions={
+          canManage && (
+            <>
+              {tab === 'list' ? (
+                <>
+                  <Button icon={<FileSpreadsheet className="w-4 h-4" />} onClick={() => setImportOpen(true)}>
+                    Impor CSV
+                  </Button>
+                  <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={openCreate}>
+                    Tambah volunteer
+                  </Button>
+                </>
+              ) : (
+                <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={openShiftCreate} disabled={divisions.length === 0}>
+                  Buat shift
+                </Button>
+              )}
+            </>
+          )
+        }
+      />
 
-        {isManagerOrOwner && (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setIsImportModalOpen(true)}
-              className="px-3.5 py-2 bg-surface hover:bg-surface-muted border border-border text-text text-xs font-bold rounded-xl flex items-center gap-2 shadow-sm transition-all"
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard label="Terdaftar" value={stats.total} />
+        <StatCard label="Diterima" value={stats.approved} tone="success" />
+        <StatCard label="Menunggu seleksi" value={stats.pending} tone={stats.pending > 0 ? 'warning' : 'neutral'} />
+        <StatCard label="Sudah check-in" value={stats.checkedIn} />
+      </div>
+
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        items={[
+          { value: 'list', label: 'Daftar volunteer', count: volunteers.length },
+          { value: 'shifts', label: 'Shift', count: availableShifts.length },
+        ]}
+      />
+
+      {tab === 'list' ? (
+        <Card className="overflow-hidden">
+          <div className="grid gap-2 border-b border-border p-3 sm:grid-cols-2 lg:grid-cols-[1fr_200px_170px_170px]">
+            <SearchInput value={search} onChange={(v) => { setSearch(v); setLimit(PAGE_SIZE); }} placeholder="Cari nama, kode, atau email" />
+            <select value={divisionFilter} onChange={(e) => setDivisionFilter(e.target.value)} className="input" aria-label="Filter divisi">
+              <option value="all">Semua divisi</option>
+              {divisions.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+              <option value="none">Tanpa divisi</option>
+            </select>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="input" aria-label="Filter status">
+              <option value="all">Semua status</option>
+              <option value="PENDING">Menunggu seleksi</option>
+              <option value="APPROVED">Diterima</option>
+              <option value="REJECTED">Ditolak</option>
+            </select>
+            <select
+              value={presenceFilter}
+              onChange={(e) => setPresenceFilter(e.target.value as 'all' | 'in' | 'out')}
+              className="input"
+              aria-label="Filter kehadiran"
             >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <span>Import CSV / GForm</span>
-            </button>
-            <button
-              onClick={() => setIsCreateModalOpen(true)}
-              className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-bold rounded-xl flex items-center gap-2 shadow-sm transition-all"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Tambah Volunteer Baru</span>
-            </button>
+              <option value="all">Semua kehadiran</option>
+              <option value="in">Sudah check-in</option>
+              <option value="out">Belum check-in</option>
+            </select>
           </div>
-        )}
-      </div>
 
-      {/* KPI Counters */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-        <div className="p-4 rounded-xl border border-border bg-surface shadow-sm">
-          <div className="text-xs font-medium text-text-muted flex items-center gap-1.5">
-            <Users className="w-3.5 h-3.5 text-text-subtle" /> Total Volunteer Terdaftar
-          </div>
-          <div className="text-2xl font-bold text-text mt-1">
-            {totalVolunteers}
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl border border-emerald-300/40 dark:border-emerald-800/40 bg-emerald-50/50 dark:bg-emerald-950/20 shadow-sm">
-          <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
-            <UserCheck className="w-3.5 h-3.5" /> Diterima (Approved)
-          </div>
-          <div className="text-2xl font-bold text-emerald-900 dark:text-emerald-300 mt-1">
-            {approvedCount}
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl border border-amber-300/40 dark:border-amber-800/40 bg-amber-50/50 dark:bg-amber-950/20 shadow-sm">
-          <div className="text-xs font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
-            <Clock className="w-3.5 h-3.5" /> Menunggu Seleksi
-          </div>
-          <div className="text-2xl font-bold text-amber-900 dark:text-amber-300 mt-1">
-            {pendingCount}
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl border border-accent/25 bg-accent-subtle shadow-sm">
-          <div className="text-xs font-semibold text-accent dark:text-[#FFC46B] flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5" /> Hadir / Check-in Hari H
-          </div>
-          <div className="text-2xl font-bold text-accent dark:text-[#FFC46B] mt-1">
-            {checkedInCount}
-          </div>
-        </div>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="bg-surface border border-border rounded-xl px-4 py-3 shadow-sm flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between flex-shrink-0">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-text-muted absolute left-3 top-2.5" />
-          <input
-            type="text"
-            placeholder="Cari nama volunteer atau kode VOL-XXXX..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full text-xs rounded-xl border border-border pl-9 pr-3 py-2 bg-surface text-text focus:outline-none focus:ring-2 focus:ring-accent"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={selectedDivision}
-            onChange={(e) => setSelectedDivision(e.target.value)}
-            className="text-xs rounded-xl border border-border px-3 py-2 bg-surface font-medium text-text"
-          >
-            <option value="all">Semua Divisi</option>
-            {divisions.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedStatus}
-            onChange={(e) => setSelectedStatus(e.target.value)}
-            className="text-xs rounded-xl border border-border px-3 py-2 bg-surface font-medium text-text"
-          >
-            <option value="all">Semua Status</option>
-            <option value="APPROVED">Diterima (APPROVED)</option>
-            <option value="PENDING">Menunggu (PENDING)</option>
-            <option value="REJECTED">Ditolak (REJECTED)</option>
-          </select>
-
-          <select
-            value={selectedPresence}
-            onChange={(e) => setSelectedPresence(e.target.value as any)}
-            className="text-xs rounded-xl border border-border px-3 py-2 bg-surface font-medium text-text"
-          >
-            <option value="all">Semua Presensi</option>
-            <option value="checked_in">Sudah Check-in</option>
-            <option value="not_checked_in">Belum Check-in</option>
-          </select>
-        </div>
-      </div>
-
-      {/* Desktop Table — scrollable area only */}
-      <div className="flex-1 min-h-0 hidden lg:block bg-surface border border-border rounded-2xl shadow-sm overflow-hidden">
-        <div className="overflow-x-auto overflow-y-auto h-full">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-surface-muted border-b border-border text-xs font-semibold text-text-muted uppercase tracking-wider sticky top-0 z-10">
-              <tr>
-                <th className="px-6 py-3.5">Volunteer & Kode ID</th>
-                <th className="px-6 py-3.5">Kontak (Email / WA)</th>
-                <th className="px-6 py-3.5">Divisi Penempatan</th>
-                <th className="px-6 py-3.5">Ukuran Kaos</th>
-                <th className="px-6 py-3.5">Presensi & Shift</th>
-                <th className="px-6 py-3.5">Status Pendaftaran</th>
-                <th className="px-6 py-3.5 text-right">Aksi & ID Card</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {filtered.map((vol) => {
-                const isDivHead =
-                  actor.eventRole === 'DIVISION_HEAD' && actor.divisionId === vol.divisionId;
-                const canApprove = isManagerOrOwner || isDivHead;
-                const checkedIn = vol.shifts.some((s) => s.checkedInAt !== null);
-
-                return (
-                  <tr key={vol.id} className="hover:bg-surface-muted/60 transition-colors">
-                    <td className="px-6 py-4">
-                      <div>
-                        <div className="font-semibold text-text">
-                          {vol.fullName}
-                        </div>
-                        <div className="font-mono text-xs text-text-muted tabular-nums">
-                          {vol.code}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="space-y-0.5 text-xs">
-                        {vol.phone ? (
-                          <div className="font-mono text-text font-semibold flex items-center gap-1">
-                            <span className="text-emerald-600 dark:text-emerald-400">WA:</span> {vol.phone}
-                          </div>
-                        ) : null}
-                        {vol.email ? (
-                          <div className="text-text-muted truncate max-w-[170px]" title={vol.email}>
-                            {vol.email}
-                          </div>
-                        ) : null}
-                        {!vol.phone && !vol.email && (
-                          <span className="text-text-muted text-[11px] italic">-</span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className="inline-flex px-2.5 py-1 rounded-lg bg-surface-muted text-xs font-medium text-text">
-                        {vol.division?.name || 'Belum Ditentukan'}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className="font-mono text-xs font-bold text-text bg-surface-muted px-2 py-0.5 rounded border border-border">
-                        {vol.shirtSize || '-'}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="space-y-1">
-                        {checkedIn ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded">
-                            <CheckCircle2 className="w-3 h-3" /> Sudah Check-in
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded">
-                            <Clock className="w-3 h-3" /> Belum Check-in
-                          </span>
-                        )}
-                        {vol.shifts.length > 0 ? (
-                          <div className="text-xs font-medium text-text">
-                            {vol.shifts[0].shift.name}
-                          </div>
-                        ) : (
-                          <div className="text-[11px] text-text-muted italic">
-                            Tanpa Shift
-                          </div>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <StatusBadge status={vol.registrationStatus} context="volunteer" />
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          onClick={() => setSelectedVolunteerForIdCard(vol)}
-                          className="px-2.5 py-1 text-xs font-semibold text-accent dark:text-[#FFC46B] hover:bg-accent-subtle rounded-lg border border-accent/25 transition-colors"
-                        >
-                          Lihat ID Pas
-                        </button>
-
-                        {vol.registrationStatus === 'PENDING' && canApprove && (
-                          <div className="flex gap-1.5">
-                            <button
-                              onClick={() => handleUpdateStatus(vol.id, 'APPROVED')}
-                              disabled={isUpdating}
-                              title="Terima Volunteer"
-                              className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200"
-                            >
-                              <CheckCircle2 className="w-4 h-4" />
-                            </button>
-                            <button
-                              onClick={() => handleUpdateStatus(vol.id, 'REJECTED')}
-                              disabled={isUpdating}
-                              title="Tolak Volunteer"
-                              className="p-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200"
-                            >
-                              <XCircle className="w-4 h-4" />
-                            </button>
-                          </div>
-                        )}
-
-                        {isManagerOrOwner && (
-                          <>
-                            <button
-                              onClick={() => openEditModal(vol)}
-                              title="Edit Data Volunteer"
-                              className="p-1.5 rounded-lg text-text-muted hover:text-accent hover:bg-accent-subtle transition-colors"
-                            >
-                              <Pencil className="w-4 h-4" />
-                            </button>
-
-                            <button
-                              onClick={() => handleDeleteVolunteer(vol.id, vol.fullName)}
-                              title="Hapus Volunteer"
-                              className="p-1.5 rounded-lg text-text-muted hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Mobile & Tablet Card Layout */}
-      <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        {filtered.map((vol) => {
-          const isDivHead =
-            actor.eventRole === 'DIVISION_HEAD' && actor.divisionId === vol.divisionId;
-          const canApprove = isManagerOrOwner || isDivHead;
-          const checkedIn = vol.shifts.some((s) => s.checkedInAt !== null);
-
-          return (
-            <div
-              key={vol.id}
-              className="bg-surface border border-border rounded-xl p-4 shadow-sm space-y-3"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="font-bold text-text">{vol.fullName}</div>
-                  <div className="font-mono text-xs text-text-muted tabular-nums">{vol.code}</div>
-                </div>
-                <StatusBadge status={vol.registrationStatus} context="volunteer" />
+          {filtered.length === 0 ? (
+            <EmptyState
+              icon={<HeartHandshake className="w-5 h-5" />}
+              title={volunteers.length === 0 ? 'Belum ada volunteer' : 'Tidak ada yang cocok'}
+              description={
+                volunteers.length === 0
+                  ? 'Tambahkan volunteer pertama atau impor dari spreadsheet Google Form.'
+                  : 'Coba ubah kata kunci atau filter.'
+              }
+              action={
+                volunteers.length === 0 &&
+                canManage && (
+                  <Button icon={<FileSpreadsheet className="w-4 h-4" />} onClick={() => setImportOpen(true)}>
+                    Impor CSV
+                  </Button>
+                )
+              }
+            />
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="table-base">
+                  <thead>
+                    <tr>
+                      <th>Volunteer</th>
+                      <th>Divisi</th>
+                      <th>Shift</th>
+                      <th className="text-center">Kaos</th>
+                      <th>Status</th>
+                      <th className="text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered.slice(0, limit).map((v) => {
+                      const vs = v.shifts[0];
+                      return (
+                        <tr key={v.id}>
+                          <td className="min-w-[200px]">
+                            <p className="font-medium">{v.fullName}</p>
+                            <p className="text-xs text-text-muted">
+                              <span className="font-mono">{v.code}</span>
+                              {v.phone && <span> · {v.phone}</span>}
+                            </p>
+                          </td>
+                          <td className="whitespace-nowrap text-text-muted">{v.division?.name || '—'}</td>
+                          <td className="min-w-[160px]">
+                            {vs ? (
+                              <>
+                                <p className="text-[13px]">{vs.shift.name}</p>
+                                {vs.checkedInAt ? (
+                                  <p className="text-xs text-success">
+                                    Check-in{' '}
+                                    {new Date(vs.checkedInAt).toLocaleTimeString('id-ID', {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })}
+                                  </p>
+                                ) : (
+                                  <p className="text-xs text-text-muted">Belum check-in</p>
+                                )}
+                              </>
+                            ) : (
+                              <span className="text-xs text-text-subtle">Belum ada shift</span>
+                            )}
+                          </td>
+                          <td className="text-center font-mono text-xs">{v.shirtSize || '—'}</td>
+                          <td>
+                            <StatusBadge status={v.registrationStatus} context="volunteer" />
+                          </td>
+                          <td>
+                            <div className="flex items-center justify-end gap-1">
+                              {v.registrationStatus === 'PENDING' && canApproveVol(v) && (
+                                <>
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    icon={<Check className="w-3.5 h-3.5 text-success" />}
+                                    loading={busyId === v.id}
+                                    onClick={() => setStatus(v, 'APPROVED')}
+                                  >
+                                    Terima
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    aria-label={`Tolak ${v.fullName}`}
+                                    disabled={busyId === v.id}
+                                    onClick={() => setStatus(v, 'REJECTED')}
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </Button>
+                                </>
+                              )}
+                              {v.registrationStatus === 'APPROVED' && (
+                                <Button size="sm" variant="ghost" aria-label={`ID card ${v.fullName}`} onClick={() => setIdCardVol(v)}>
+                                  <IdCard className="w-3.5 h-3.5" />
+                                </Button>
+                              )}
+                              {canManage && (
+                                <>
+                                  <Button size="sm" variant="ghost" aria-label={`Ubah ${v.fullName}`} onClick={() => openEdit(v)}>
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </Button>
+                                  <Button size="sm" variant="ghost" aria-label={`Hapus ${v.fullName}`} onClick={() => remove(v)}>
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </Button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-
-              <div className="text-xs space-y-1 pt-2 border-t border-border text-text-muted">
-                <div>
-                  <span className="font-semibold text-text">Kontak:</span>{' '}
-                  {vol.phone || vol.email ? `${vol.phone || ''} ${vol.email ? `(${vol.email})` : ''}` : '-'}
-                </div>
-                <div>
-                  <span className="font-semibold text-text">Divisi:</span>{' '}
-                  {vol.division?.name || 'Belum Ditentukan'}
-                </div>
-                <div>
-                  <span className="font-semibold text-text">Kaos:</span> {vol.shirtSize || '-'}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between pt-2 border-t border-border">
-                <button
-                  onClick={() => setSelectedVolunteerForIdCard(vol)}
-                  className="px-2.5 py-1 text-xs font-semibold text-accent border border-accent/30 rounded-lg"
-                >
-                  ID Pas
-                </button>
-
-                <div className="flex items-center gap-1.5">
-                  {vol.registrationStatus === 'PENDING' && canApprove && (
-                    <>
-                      <button
-                        onClick={() => handleUpdateStatus(vol.id, 'APPROVED')}
-                        className="px-2.5 py-1 text-xs bg-emerald-50 text-emerald-700 rounded-lg border border-emerald-200 flex items-center gap-1"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Terima
-                      </button>
-                      <button
-                        onClick={() => handleUpdateStatus(vol.id, 'REJECTED')}
-                        className="px-2.5 py-1 text-xs bg-rose-50 text-rose-700 rounded-lg border border-rose-200 flex items-center gap-1"
-                      >
-                        <XCircle className="w-3.5 h-3.5" /> Tolak
-                      </button>
-                    </>
-                  )}
-
-                  {isManagerOrOwner && (
-                    <>
-                      <button
-                        onClick={() => openEditModal(vol)}
-                        title="Edit Data Volunteer"
-                        className="p-1.5 text-text-muted hover:text-accent hover:bg-accent-subtle rounded-lg transition-colors"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteVolunteer(vol.id, vol.fullName)}
-                        title="Hapus Volunteer"
-                        className="p-1.5 text-text-muted hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Volunteer Official ID Card / Lanyard Modal */}
-      {selectedVolunteerForIdCard && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl max-w-sm w-full p-6 shadow-2xl border-2 border-accent/30 space-y-5 text-center relative overflow-hidden">
-            <div className="w-12 h-3.5 bg-surface-muted rounded-full mx-auto border border-border mb-2" />
-
-            <div className="space-y-1">
-              <div className="text-[10px] uppercase font-bold tracking-widest text-[#FFC46B] bg-[#2A1411] px-3 py-1 rounded-full inline-block border border-accent/30">
-                Official Staff & Volunteer Pass
-              </div>
-              <h3 className="text-lg font-extrabold text-text">
-                EventOps Management
-              </h3>
-            </div>
-
-            <div className="py-2">
-              <div className="w-20 h-20 rounded-2xl bg-gradient-to-tr from-[#7A2E33] to-[#4A171B] text-[#FFC46B] font-extrabold text-2xl flex items-center justify-center mx-auto shadow-md border border-[#7A2E33]/50">
-                {selectedVolunteerForIdCard.fullName.slice(0, 2).toUpperCase()}
-              </div>
-              <h4 className="text-base font-bold text-text mt-3">
-                {selectedVolunteerForIdCard.fullName}
-              </h4>
-              <div className="font-mono text-xs font-semibold text-text-muted mt-0.5">
-                {selectedVolunteerForIdCard.code}
-              </div>
-            </div>
-
-            <div className="bg-surface-muted rounded-2xl p-3 border border-border text-xs space-y-2">
-              <div className="flex justify-between items-center">
-                <span className="text-text-muted">Divisi:</span>
-                <span className="font-bold text-accent dark:text-[#FFC46B]">
-                  {selectedVolunteerForIdCard.division?.name || 'Umum'}
+              <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-3 text-[13px] text-text-muted">
+                <span>
+                  Menampilkan {Math.min(limit, filtered.length)} dari {filtered.length}
                 </span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-text-muted">Ukuran Kaos:</span>
-                <span className="font-mono font-bold text-text">
-                  {selectedVolunteerForIdCard.shirtSize || 'L'}
-                </span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-text-muted">Status Validasi:</span>
-                <span className="font-semibold text-emerald-600 dark:text-emerald-400">Terverifikasi Resmi</span>
-              </div>
-            </div>
-
-            <div className="bg-white p-3 rounded-2xl border-2 border-dashed border-border inline-block shadow-inner">
-              <div className="w-32 h-32 flex flex-col items-center justify-center bg-[#1B0E0D] rounded-xl text-white p-2">
-                <QrCode className="w-20 h-20 text-[#FFC46B]" />
-                <span className="font-mono text-[9px] mt-1 text-zinc-300">
-                  {selectedVolunteerForIdCard.code}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-center gap-2 pt-2 border-t border-border">
-              <button
-                onClick={() => window.print()}
-                className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 shadow-md shadow-accent/20"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Cetak ID Card</span>
-              </button>
-              <button
-                onClick={() => setSelectedVolunteerForIdCard(null)}
-                className="px-4 py-2 bg-surface-muted hover:bg-border text-text text-xs font-semibold rounded-xl border border-border"
-              >
-                Tutup
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Edit Data Volunteer */}
-      {editingVolunteer && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-2xl max-w-md w-full p-6 shadow-xl border border-border space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <div className="flex items-center gap-2">
-                <Pencil className="w-4 h-4 text-accent" />
-                <h3 className="text-base font-bold text-text">
-                  Edit Data Volunteer ({editingVolunteer.code})
-                </h3>
-              </div>
-              <button
-                onClick={() => setEditingVolunteer(null)}
-                className="text-text-muted hover:text-text p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {editErrorMessage && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                <span>{editErrorMessage}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleUpdateVolunteer} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-text mb-1">Nama Lengkap *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Nama lengkap"
-                  value={editFullName}
-                  onChange={(e) => setEditFullName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Divisi Penugasan</label>
-                <select
-                  value={editDivisionId}
-                  onChange={(e) => setEditDivisionId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                >
-                  <option value="">-- Tanpa Divisi (Umum) --</option>
-                  {divisions.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name} ({d.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Shift Penugasan (Opsional)</label>
-                <select
-                  value={editShiftId}
-                  onChange={(e) => setEditShiftId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                >
-                  <option value="">-- Tanpa Shift (Opsional) --</option>
-                  {availableShifts.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.divisionName ? `${s.divisionName}` : ''})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-text mb-1">Ukuran Kaos</label>
-                  <select
-                    value={editShirtSize}
-                    onChange={(e) => setEditShirtSize(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  >
-                    {['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'].map((s) => (
-                      <option key={s} value={s}>
-                        Size {s}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-text mb-1">Status Pendaftaran</label>
-                  <select
-                    value={editRegistrationStatus}
-                    onChange={(e) => setEditRegistrationStatus(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  >
-                    <option value="APPROVED">Diterima (APPROVED)</option>
-                    <option value="PENDING">Menunggu (PENDING)</option>
-                    <option value="REJECTED">Ditolak (REJECTED)</option>
-                    <option value="WITHDRAWN">Mengundurkan Diri (WITHDRAWN)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-text mb-1">Email</label>
-                  <input
-                    type="email"
-                    placeholder="email@domain.com"
-                    value={editEmail}
-                    onChange={(e) => setEditEmail(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-text mb-1">No. HP / WA</label>
-                  <input
-                    type="tel"
-                    placeholder="08123456789"
-                    value={editPhone}
-                    onChange={(e) => setEditPhone(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setEditingVolunteer(null)}
-                  className="px-4 py-2 bg-surface-muted hover:bg-border text-text font-semibold rounded-xl"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isEditingSubmitting}
-                  className="px-4 py-2 bg-accent hover:bg-accent-hover text-white font-bold rounded-xl disabled:opacity-50"
-                >
-                  {isEditingSubmitting ? 'Menyimpan...' : 'Simpan Perubahan'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Tambah Volunteer Baru Manual */}
-      {isCreateModalOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-2xl max-w-md w-full p-6 shadow-xl border border-border space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="text-base font-bold text-text">Tambah Volunteer Baru</h3>
-              <button
-                onClick={() => setIsCreateModalOpen(false)}
-                className="text-text-muted hover:text-text p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {errorMessage && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                <span>{errorMessage}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleCreateVolunteer} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-text mb-1">Nama Lengkap Volunteer *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Contoh: Farhan Nugraha"
-                  value={newFullName}
-                  onChange={(e) => setNewFullName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Divisi Penugasan</label>
-                <select
-                  value={newDivisionId}
-                  onChange={(e) => setNewDivisionId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                >
-                  <option value="">-- Tanpa Divisi (Umum) --</option>
-                  {divisions.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name} ({d.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Shift Penugasan (Opsional)</label>
-                <select
-                  value={newShiftId}
-                  onChange={(e) => setNewShiftId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                >
-                  <option value="">-- Tanpa Shift (Opsional) --</option>
-                  {availableShifts.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.divisionName ? `${s.divisionName}` : ''})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-text mb-1">Ukuran Kaos</label>
-                  <select
-                    value={newShirtSize}
-                    onChange={(e) => setNewShirtSize(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  >
-                    {['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'].map((s) => (
-                      <option key={s} value={s}>
-                        Size {s}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-text mb-1">No. Handphone / WA</label>
-                  <input
-                    type="tel"
-                    placeholder="08123456789"
-                    value={newPhone}
-                    onChange={(e) => setNewPhone(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Email</label>
-                <input
-                  type="email"
-                  placeholder="volunteer@eventops.local"
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setIsCreateModalOpen(false)}
-                  className="px-4 py-2 bg-surface-muted hover:bg-border text-text font-semibold rounded-xl"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="px-4 py-2 bg-accent hover:bg-accent-hover text-white font-bold rounded-xl disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Mendaftarkan...' : 'Daftarkan Volunteer'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Import CSV / Google Form */}
-      {isImportModalOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-2xl max-w-2xl w-full p-6 shadow-xl border border-border space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <div className="flex items-center gap-2">
-                <FileSpreadsheet className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                <div>
-                  <h3 className="text-base font-bold text-text">Import Volunteer via CSV / Google Form</h3>
-                  <p className="text-xs text-text-muted">
-                    Unggah file CSV hasil ekspor spreadsheet pendaftaran Google Form
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsImportModalOpen(false)}
-                className="text-text-muted hover:text-text p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {importError && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                <span>{importError}</span>
-              </div>
-            )}
-
-            {importSuccessCount !== null && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2 font-semibold">
-                <Check className="w-4 h-4 flex-shrink-0" />
-                <span>Berhasil mengimpor {importSuccessCount} data volunteer!</span>
-              </div>
-            )}
-
-            <div className="space-y-4 text-xs">
-              {/* Template Download & File Picker */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-surface-muted border border-border">
-                <div>
-                  <div className="font-semibold text-text">Format File CSV</div>
-                  <p className="text-text-muted mt-0.5">
-                    Gunakan file CSV ekspor Google Form atau download template kami.
-                  </p>
-                </div>
-                <button
-                  onClick={handleDownloadTemplate}
-                  className="px-3 py-1.5 bg-surface hover:bg-border text-text border border-border rounded-lg flex items-center gap-1.5 font-medium shrink-0"
-                >
-                  <Download className="w-3.5 h-3.5 text-accent" />
-                  <span>Download Template</span>
-                </button>
-              </div>
-
-              {/* Upload Input */}
-              <div>
-                <label className="block font-semibold text-text mb-1">Pilih File CSV (.csv)</label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="file"
-                    accept=".csv,text/csv"
-                    onChange={handleFileUpload}
-                    className="w-full text-xs text-text file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-accent-subtle file:text-accent hover:file:bg-accent/20 border border-border rounded-xl p-1 bg-surface-muted"
-                  />
-                </div>
-                {csvFileName && (
-                  <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mt-1">
-                    File terpilih: {csvFileName} ({parsedRows.length} baris data ditemukan)
-                  </div>
+                {limit < filtered.length && (
+                  <Button size="sm" onClick={() => setLimit((l) => l + PAGE_SIZE)}>
+                    Muat lagi
+                  </Button>
                 )}
               </div>
-
-              {/* Column Mapping Section if file is loaded */}
-              {headers.length > 0 && (
-                <div className="space-y-3 pt-2 border-t border-border">
-                  <div className="font-bold text-text text-xs flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4 text-amber-500" />
-                    <span>Pemetaan Kolom CSV → Field Sistem</span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-surface-muted p-3.5 rounded-xl border border-border">
-                    <div>
-                      <label className="block font-medium text-text mb-1">Nama Lengkap *</label>
-                      <select
-                        value={columnMapping.fullName}
-                        onChange={(e) =>
-                          setColumnMapping((prev) => ({ ...prev, fullName: e.target.value }))
-                        }
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-border text-text font-medium"
-                      >
-                        <option value="">-- Pilih Kolom CSV --</option>
-                        {headers.map((h) => (
-                          <option key={h} value={h}>
-                            {h}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block font-medium text-text mb-1">Alamat Email</label>
-                      <select
-                        value={columnMapping.email}
-                        onChange={(e) =>
-                          setColumnMapping((prev) => ({ ...prev, email: e.target.value }))
-                        }
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-border text-text font-medium"
-                      >
-                        <option value="">-- Abaikan / Tidak Ada --</option>
-                        {headers.map((h) => (
-                          <option key={h} value={h}>
-                            {h}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block font-medium text-text mb-1">No. HP / WA</label>
-                      <select
-                        value={columnMapping.phone}
-                        onChange={(e) =>
-                          setColumnMapping((prev) => ({ ...prev, phone: e.target.value }))
-                        }
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-border text-text font-medium"
-                      >
-                        <option value="">-- Abaikan / Tidak Ada --</option>
-                        {headers.map((h) => (
-                          <option key={h} value={h}>
-                            {h}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block font-medium text-text mb-1">Ukuran Kaos</label>
-                      <select
-                        value={columnMapping.shirtSize}
-                        onChange={(e) =>
-                          setColumnMapping((prev) => ({ ...prev, shirtSize: e.target.value }))
-                        }
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-border text-text font-medium"
-                      >
-                        <option value="">-- Abaikan / Tidak Ada --</option>
-                        {headers.map((h) => (
-                          <option key={h} value={h}>
-                            {h}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="sm:col-span-2">
-                      <label className="block font-medium text-text mb-1">Divisi Minat / Penugasan</label>
-                      <select
-                        value={columnMapping.division}
-                        onChange={(e) =>
-                          setColumnMapping((prev) => ({ ...prev, division: e.target.value }))
-                        }
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-border text-text font-medium"
-                      >
-                        <option value="">-- Abaikan / Tidak Ada --</option>
-                        {headers.map((h) => (
-                          <option key={h} value={h}>
-                            {h}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="text-[10px] text-text-muted mt-1">
-                        Sistem akan otomatis mencocokkan teks divisi dari CSV dengan nama divisi yang ada di event ini.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Status Default Option */}
-                  <div>
-                    <label className="block font-semibold text-text mb-1">Status Pendaftaran Hasil Import</label>
-                    <div className="flex items-center gap-4">
-                      <label className="flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="importStatus"
-                          value="PENDING"
-                          checked={defaultImportStatus === 'PENDING'}
-                          onChange={() => setDefaultImportStatus('PENDING')}
-                          className="accent-accent"
-                        />
-                        <span className="text-amber-700 dark:text-amber-400 font-semibold">
-                          PENDING (Perlu Seleksi Panitia)
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="importStatus"
-                          value="APPROVED"
-                          checked={defaultImportStatus === 'APPROVED'}
-                          onChange={() => setDefaultImportStatus('APPROVED')}
-                          className="accent-accent"
-                        />
-                        <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                          APPROVED (Langsung Diterima)
-                        </span>
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* Preview Table */}
-                  {parsedRows.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="font-semibold text-text text-[11px] flex justify-between">
-                        <span>Pratinjau Data (5 Baris Pertama):</span>
-                        <span className="text-text-muted">{parsedRows.length} total baris</span>
-                      </div>
-                      <div className="border border-border rounded-xl overflow-hidden bg-surface">
-                        <table className="w-full text-[11px] text-left">
-                          <thead className="bg-surface-muted text-text-muted border-b border-border">
-                            <tr>
-                              <th className="p-2">Nama</th>
-                              <th className="p-2">Email</th>
-                              <th className="p-2">No. HP</th>
-                              <th className="p-2">Kaos</th>
-                              <th className="p-2">Divisi</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-border">
-                            {parsedRows.slice(0, 5).map((r, i) => (
-                              <tr key={i}>
-                                <td className="p-2 font-semibold text-text">
-                                  {columnMapping.fullName ? r[columnMapping.fullName] || '-' : '-'}
-                                </td>
-                                <td className="p-2 text-text-muted">
-                                  {columnMapping.email ? r[columnMapping.email] || '-' : '-'}
-                                </td>
-                                <td className="p-2 text-text-muted">
-                                  {columnMapping.phone ? r[columnMapping.phone] || '-' : '-'}
-                                </td>
-                                <td className="p-2 text-text-muted">
-                                  {columnMapping.shirtSize ? r[columnMapping.shirtSize] || '-' : '-'}
-                                </td>
-                                <td className="p-2 text-text-muted">
-                                  {columnMapping.division ? r[columnMapping.division] || '-' : '-'}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Action Buttons */}
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setIsImportModalOpen(false)}
-                  className="px-4 py-2 bg-surface-muted hover:bg-border text-text font-semibold rounded-xl"
-                >
-                  Batal
-                </button>
-                <button
-                  onClick={handleImportSubmit}
-                  disabled={isImporting || parsedRows.length === 0 || !columnMapping.fullName}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl disabled:opacity-50 flex items-center gap-1.5"
-                >
-                  <Upload className="w-4 h-4" />
-                  <span>{isImporting ? 'Mengimpor...' : `Impor ${parsedRows.length} Volunteer`}</span>
-                </button>
-              </div>
+            </>
+          )}
+        </Card>
+      ) : (
+        <Card className="overflow-hidden">
+          {availableShifts.length === 0 ? (
+            <EmptyState
+              icon={<CalendarClock className="w-5 h-5" />}
+              title="Belum ada shift"
+              description={
+                divisions.length === 0
+                  ? 'Buat divisi terlebih dahulu, lalu susun shift kerja per divisi.'
+                  : 'Buat shift kerja, lalu tempatkan volunteer ke shift lewat tombol ubah.'
+              }
+              action={
+                canManage &&
+                divisions.length > 0 && (
+                  <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={openShiftCreate}>
+                    Buat shift
+                  </Button>
+                )
+              }
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="table-base">
+                <thead>
+                  <tr>
+                    <th>Shift</th>
+                    <th>Divisi</th>
+                    <th>Waktu</th>
+                    <th className="w-48">Terisi</th>
+                    {canManage && <th className="w-16" />}
+                  </tr>
+                </thead>
+                <tbody>
+                  {availableShifts.map((s) => {
+                    const assigned = s.assigned || 0;
+                    return (
+                      <tr key={s.id}>
+                        <td className="font-medium">{s.name}</td>
+                        <td className="text-text-muted">{s.divisionName || '—'}</td>
+                        <td className="whitespace-nowrap text-text-muted">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5" />
+                            {shiftTime(s)}
+                          </span>
+                        </td>
+                        <td>
+                          {s.capacity ? (
+                            <div className="flex items-center gap-2">
+                              <Progress value={(assigned / s.capacity) * 100} tone={assigned > s.capacity ? 'danger' : 'accent'} />
+                              <span className="text-xs tabular-nums whitespace-nowrap">
+                                {assigned}/{s.capacity}
+                              </span>
+                            </div>
+                          ) : (
+                            <Badge>{assigned} orang</Badge>
+                          )}
+                        </td>
+                        {canManage && (
+                          <td className="text-right">
+                            <Button size="sm" variant="ghost" aria-label={`Hapus ${s.name}`} onClick={() => removeShift(s)}>
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          </div>
-        </div>
+          )}
+        </Card>
       )}
+
+      {/* Volunteer form */}
+      <Modal
+        open={!!modal}
+        onClose={() => setModal(null)}
+        title={modal?.mode === 'edit' ? `Ubah ${modal.vol.code}` : 'Tambah volunteer'}
+        footer={
+          <>
+            <Button onClick={() => setModal(null)}>Batal</Button>
+            <Button variant="primary" type="submit" form="volunteer-form" loading={saving}>
+              Simpan
+            </Button>
+          </>
+        }
+      >
+        <form id="volunteer-form" onSubmit={submitVolunteer} className="grid gap-4 sm:grid-cols-2" noValidate>
+          <Field label="Nama lengkap" required className="sm:col-span-2">
+            {(id) => (
+              <input id={id} value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} className="input" autoFocus />
+            )}
+          </Field>
+          <Field label="Divisi">
+            {(id) => (
+              <select
+                id={id}
+                value={form.divisionId}
+                onChange={(e) => setForm({ ...form, divisionId: e.target.value, shiftId: '' })}
+                className="input"
+              >
+                <option value="">Tanpa divisi</option>
+                {divisions.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <Field label="Shift">
+            {(id) => (
+              <select id={id} value={form.shiftId} onChange={(e) => setForm({ ...form, shiftId: e.target.value })} className="input">
+                <option value="">Belum ditempatkan</option>
+                {shiftOptions(form.divisionId).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <Field label="Email">
+            {(id) => (
+              <input id={id} type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="input" />
+            )}
+          </Field>
+          <Field label="No. WhatsApp">
+            {(id) => (
+              <input
+                id={id}
+                type="tel"
+                inputMode="tel"
+                value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                className="input"
+                placeholder="08xxxxxxxxxx"
+              />
+            )}
+          </Field>
+          <Field label="Ukuran kaos">
+            {(id) => (
+              <select id={id} value={form.shirtSize} onChange={(e) => setForm({ ...form, shirtSize: e.target.value })} className="input">
+                {SIZES.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            )}
+          </Field>
+          {modal?.mode === 'edit' && (
+            <Field label="Status pendaftaran">
+              {(id) => (
+                <select
+                  id={id}
+                  value={form.registrationStatus}
+                  onChange={(e) => setForm({ ...form, registrationStatus: e.target.value })}
+                  className="input"
+                  disabled={!canApproveVol(modal.vol)}
+                >
+                  <option value="PENDING">Menunggu seleksi</option>
+                  <option value="APPROVED">Diterima</option>
+                  <option value="REJECTED">Ditolak</option>
+                  <option value="WITHDRAWN">Mengundurkan diri</option>
+                </select>
+              )}
+            </Field>
+          )}
+          {formError && (
+            <p className="sm:col-span-2 rounded-lg bg-danger-subtle px-3 py-2 text-[13px] text-danger" role="alert">
+              {formError}
+            </p>
+          )}
+        </form>
+      </Modal>
+
+      {/* Shift form */}
+      <Modal
+        open={shiftModal}
+        onClose={() => setShiftModal(false)}
+        title="Buat shift"
+        footer={
+          <>
+            <Button onClick={() => setShiftModal(false)}>Batal</Button>
+            <Button variant="primary" type="submit" form="shift-form" loading={saving}>
+              Simpan
+            </Button>
+          </>
+        }
+      >
+        <form id="shift-form" onSubmit={submitShift} className="grid gap-4 sm:grid-cols-2" noValidate>
+          <Field label="Nama shift" required className="sm:col-span-2">
+            {(id) => (
+              <input
+                id={id}
+                value={shiftForm.name}
+                onChange={(e) => setShiftForm({ ...shiftForm, name: e.target.value })}
+                className="input"
+                placeholder="Shift pagi hari 1"
+                autoFocus
+              />
+            )}
+          </Field>
+          <Field label="Divisi">
+            {(id) => (
+              <select
+                id={id}
+                value={shiftForm.divisionId}
+                onChange={(e) => setShiftForm({ ...shiftForm, divisionId: e.target.value })}
+                className="input"
+              >
+                {divisions.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <Field label="Kapasitas" hint="Kosongkan bila tidak dibatasi">
+            {(id) => (
+              <input
+                id={id}
+                type="number"
+                min={1}
+                value={shiftForm.capacity}
+                onChange={(e) => setShiftForm({ ...shiftForm, capacity: e.target.value })}
+                className="input"
+              />
+            )}
+          </Field>
+          <Field label="Mulai" required>
+            {(id) => (
+              <input
+                id={id}
+                type="datetime-local"
+                value={shiftForm.startsAt}
+                onChange={(e) => setShiftForm({ ...shiftForm, startsAt: e.target.value })}
+                className="input"
+              />
+            )}
+          </Field>
+          <Field label="Selesai" required>
+            {(id) => (
+              <input
+                id={id}
+                type="datetime-local"
+                value={shiftForm.endsAt}
+                onChange={(e) => setShiftForm({ ...shiftForm, endsAt: e.target.value })}
+                className="input"
+              />
+            )}
+          </Field>
+          {shiftError && (
+            <p className="sm:col-span-2 rounded-lg bg-danger-subtle px-3 py-2 text-[13px] text-danger" role="alert">
+              {shiftError}
+            </p>
+          )}
+        </form>
+      </Modal>
+
+      <VolunteerImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={(n) => {
+          toast.success(`${n} volunteer diimpor`);
+          router.refresh();
+        }}
+        divisions={divisions}
+        apiQuery={qs}
+      />
+
+      <VolunteerIdCard
+        open={!!idCardVol}
+        onClose={() => setIdCardVol(null)}
+        eventName={eventName}
+        volunteer={
+          idCardVol && {
+            code: idCardVol.code,
+            fullName: idCardVol.fullName,
+            divisionName: idCardVol.division?.name || null,
+            shiftName: idCardVol.shifts[0]?.shift.name || null,
+          }
+        }
+      />
     </div>
   );
 }

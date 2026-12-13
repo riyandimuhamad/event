@@ -1,5 +1,7 @@
+import { prisma } from '@eventops/db';
 import React from 'react';
 import { getCurrentActor } from '@/lib/auth/session';
+import { requireRead } from '@/lib/auth/guard';
 import { RequisitionService } from '@/server/services/requisition.service';
 import { DivisionService } from '@/server/services/division.service';
 import { RequisitionsClient } from '@/components/features/RequisitionsClient';
@@ -13,8 +15,16 @@ interface RequisitionsPageProps {
 
 export default async function RequisitionsPage({ params }: RequisitionsPageProps) {
   const actor = await getCurrentActor(params.orgSlug, params.eventId);
+  requireRead(actor, 'requisition', params.eventId);
   const rawRequisitions = await RequisitionService.getRequisitions(actor, params.eventId, 'all');
   const rawDivisions = await DivisionService.getDivisions(actor, params.eventId);
+
+  const actorIds = Array.from(new Set(rawRequisitions.flatMap((r) => r.events.map((e) => e.actorId))));
+  const actorUsers = await prisma.user.findMany({
+    where: { id: { in: actorIds } },
+    select: { id: true, fullName: true },
+  });
+  const nameOf = new Map(actorUsers.map((u) => [u.id, u.fullName]));
 
   const requisitions = rawRequisitions.map((r) => ({
     id: r.id,
@@ -30,6 +40,7 @@ export default async function RequisitionsPage({ params }: RequisitionsPageProps
     fromDivision: { id: r.fromDivision.id, name: r.fromDivision.name, code: r.fromDivision.code },
     toDivision: { id: r.toDivision.id, name: r.toDivision.name, code: r.toDivision.code },
     requester: { fullName: r.requester.fullName, email: r.requester.email },
+    createdAt: r.createdAt.toISOString(),
     items: r.items.map((i) => ({
       id: i.id,
       name: i.name,
@@ -41,6 +52,7 @@ export default async function RequisitionsPage({ params }: RequisitionsPageProps
       fromStatus: e.fromStatus,
       toStatus: e.toStatus,
       actorId: e.actorId,
+      actorName: nameOf.get(e.actorId) || null,
       reason: e.reason,
       createdAt: e.createdAt.toISOString(),
     })),

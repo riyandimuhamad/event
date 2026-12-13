@@ -30,17 +30,17 @@
     "switchRole": "Ganti Peran Uji Coba"
   },
   "nav": {
-    "overview": "Overview",
+    "overview": "Ringkasan",
     "divisions": "Divisi",
-    "committee": "Panitia Inti",
+    "committee": "Panitia",
     "volunteers": "Volunteer",
-    "requisitions": "Kebutuhan Antar-Divisi",
+    "requisitions": "Kebutuhan",
     "vendors": "Vendor & Kru",
-    "talents": "Talent & Pengisi Acara",
-    "sponsors": "Sponsor & Mitra",
-    "preEvent": "Pra-Event (Logistik)",
-    "dayOf": "Hari H (Operasional)",
-    "postEvent": "Pasca-Event (Benefit)",
+    "talents": "Talent",
+    "sponsors": "Sponsor",
+    "preEvent": "Pra-event",
+    "dayOf": "Hari H",
+    "postEvent": "Pasca-event",
     "auditLog": "Jejak Audit"
   },
   "phases": {
@@ -122,14 +122,14 @@
     "disburse": "Cairkan Fee",
     "printCert": "Cetak Sertifikat",
     "feeStatus": {
-      "UNPAID": "Belum Dibayar",
-      "PROCESSING": "Sedang Diproses",
-      "PAID": "Sudah Dibayar"
+      "UNPAID": "Belum dibayar",
+      "PROCESSING": "Diproses",
+      "PAID": "Lunas"
     },
     "certStatus": {
-      "NOT_PRINTED": "Belum Dicetak",
-      "PRINTED": "Sudah Dicetak",
-      "DELIVERED": "Diterima Volunteer"
+      "NOT_PRINTED": "Belum dicetak",
+      "PRINTED": "Dicetak",
+      "DELIVERED": "Diterima"
     }
   }
 }

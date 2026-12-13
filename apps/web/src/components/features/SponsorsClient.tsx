@@ -2,11 +2,12 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, BadgeDollarSign, CheckCircle2, Clock, Trash2, X, AlertCircle, FileCheck } from 'lucide-react';
+import { Plus, BadgeDollarSign, Trash2, CheckCircle2, Circle, Loader } from 'lucide-react';
 import { Actor } from '@eventops/shared';
-import { t } from '@/lib/i18n';
+import { Badge, Button, Card, EmptyState, Field, Modal, PageHeader, Progress, StatCard, apiRequest, formatRupiah, cn } from '@/components/ui/kit';
+import { useToast } from '@/components/ui/Toast';
 
-interface SponsorDeliverableData {
+interface DeliverableData {
   id: string;
   title: string;
   status: string;
@@ -22,7 +23,7 @@ interface SponsorData {
   amountPaid: number;
   repName: string | null;
   repEmail: string | null;
-  deliverables: SponsorDeliverableData[];
+  deliverables: DeliverableData[];
 }
 
 interface SponsorsClientProps {
@@ -32,425 +33,342 @@ interface SponsorsClientProps {
   eventId: string;
 }
 
-export function SponsorsClient({
-  initialSponsors,
-  actor,
-  orgSlug,
-  eventId,
-}: SponsorsClientProps) {
+const PAYMENT: Record<string, { label: string; tone: 'warning' | 'info' | 'success' }> = {
+  UNPAID: { label: 'Belum bayar', tone: 'warning' },
+  PARTIAL: { label: 'Bayar sebagian', tone: 'info' },
+  PAID: { label: 'Lunas', tone: 'success' },
+};
+
+const NEXT_STATUS: Record<string, 'PENDING' | 'IN_PROGRESS' | 'DELIVERED'> = {
+  PENDING: 'IN_PROGRESS',
+  IN_PROGRESS: 'DELIVERED',
+  DELIVERED: 'IN_PROGRESS',
+};
+
+export function SponsorsClient({ initialSponsors, actor, orgSlug, eventId }: SponsorsClientProps) {
   const router = useRouter();
-  const [sponsors, setSponsors] = useState<SponsorData[]>(initialSponsors);
-
-  // Sponsor modal state
-  const [isSponsorModalOpen, setIsSponsorModalOpen] = useState(false);
-  const [companyName, setCompanyName] = useState('');
-  const [packageName, setPackageName] = useState('Platinum Partner');
-  const [packageValue, setPackageValue] = useState('');
-  const [amountPaid, setAmountPaid] = useState('');
-  const [repName, setRepName] = useState('');
-  const [repEmail, setRepEmail] = useState('');
-
-  // Deliverable modal state
-  const [isDeliverableModalOpen, setIsDeliverableModalOpen] = useState(false);
-  const [selectedSponsorForDeliverable, setSelectedSponsorForDeliverable] = useState<SponsorData | null>(null);
-  const [deliverableTitle, setDeliverableTitle] = useState('');
-
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
+  const toast = useToast();
+  const qs = `orgSlug=${orgSlug}&eventId=${eventId}`;
   const canManage = actor.orgRole === 'OWNER' || actor.eventRole === 'EVENT_MANAGER';
 
-  const handleCreateSponsor = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSubmitting(true);
-    setErrorMessage(null);
+  const [sponsorOpen, setSponsorOpen] = useState(false);
+  const [form, setForm] = useState({ companyName: '', packageName: 'Gold', packageValue: '', amountPaid: '', repName: '', repEmail: '' });
+  const [deliverableFor, setDeliverableFor] = useState<SponsorData | null>(null);
+  const [deliverableTitle, setDeliverableTitle] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
 
+  const sponsors = initialSponsors;
+  const totalValue = sponsors.reduce((a, s) => a + s.packageValue, 0);
+  const totalPaid = sponsors.reduce((a, s) => a + s.amountPaid, 0);
+  const allDeliverables = sponsors.flatMap((s) => s.deliverables);
+  const delivered = allDeliverables.filter((d) => d.status === 'DELIVERED').length;
+
+  const submitSponsor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const value = Number(form.packageValue);
+    const paid = Number(form.amountPaid || 0);
+    if (!form.companyName.trim()) return setError('Nama perusahaan wajib diisi');
+    if (!(value > 0)) return setError('Nilai paket harus lebih dari 0');
+    if (paid > value) return setError('Jumlah dibayar tidak boleh melebihi nilai paket');
+    setSaving(true);
     try {
-      const res = await fetch(`/api/v1/sponsors?orgSlug=${orgSlug}&eventId=${eventId}`, {
+      await apiRequest(`/api/v1/sponsors?${qs}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          companyName,
-          packageName,
-          packageValue: Number(packageValue),
-          amountPaid: amountPaid ? Number(amountPaid) : 0,
-          repName: repName || undefined,
-          repEmail: repEmail || undefined,
+          companyName: form.companyName.trim(),
+          packageName: form.packageName,
+          packageValue: value,
+          amountPaid: paid,
+          paymentStatus: paid === 0 ? 'UNPAID' : paid >= value ? 'PAID' : 'PARTIAL',
+          repName: form.repName || undefined,
+          repEmail: form.repEmail || undefined,
         }),
       });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || 'Gagal menambah sponsor');
-
-      setIsSponsorModalOpen(false);
-      setCompanyName('');
-      setPackageValue('');
-      setAmountPaid('');
-      setRepName('');
-      setRepEmail('');
+      toast.success('Sponsor ditambahkan', form.companyName);
+      setSponsorOpen(false);
       router.refresh();
-
-      setSponsors((prev) => [...prev, { ...json.data, deliverables: [] }]);
-    } catch (err: unknown) {
-      setErrorMessage((err as Error).message);
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
-      setIsSubmitting(false);
+      setSaving(false);
     }
   };
 
-  const handleCreateDeliverable = async (e: React.FormEvent) => {
+  const submitDeliverable = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedSponsorForDeliverable) return;
-
-    setIsSubmitting(true);
-    setErrorMessage(null);
-
+    if (!deliverableFor) return;
+    setError(null);
+    if (!deliverableTitle.trim()) return setError('Judul deliverable wajib diisi');
+    setSaving(true);
     try {
-      const res = await fetch(`/api/v1/sponsors/${selectedSponsorForDeliverable.id}/deliverables?orgSlug=${orgSlug}&eventId=${eventId}`, {
+      await apiRequest(`/api/v1/sponsors/${deliverableFor.id}/deliverables?${qs}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: deliverableTitle,
-        }),
+        body: JSON.stringify({ title: deliverableTitle.trim(), status: 'PENDING' }),
       });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || 'Gagal menambah deliverable sponsor');
-
-      setIsDeliverableModalOpen(false);
-      setDeliverableTitle('');
+      toast.success('Deliverable ditambahkan');
+      setDeliverableFor(null);
       router.refresh();
-
-      setSponsors((prev) =>
-        prev.map((spn) =>
-          spn.id === selectedSponsorForDeliverable.id
-            ? { ...spn, deliverables: [...spn.deliverables, json.data] }
-            : spn
-        )
-      );
-    } catch (err: unknown) {
-      setErrorMessage((err as Error).message);
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
-      setIsSubmitting(false);
+      setSaving(false);
     }
   };
 
-  const handleDeleteSponsor = async (sponsor: SponsorData) => {
-    if (!confirm(`Hapus kemitraan sponsor ${sponsor.companyName}?`)) return;
-
+  const cycleDeliverable = async (s: SponsorData, d: DeliverableData) => {
+    const next = NEXT_STATUS[d.status] || 'IN_PROGRESS';
+    setBusy(d.id);
     try {
-      const res = await fetch(`/api/v1/sponsors/${sponsor.id}?orgSlug=${orgSlug}&eventId=${eventId}`, {
-        method: 'DELETE',
+      await apiRequest(`/api/v1/sponsors/${s.id}/deliverables?${qs}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ deliverableId: d.id, status: next }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error?.message || 'Gagal menghapus sponsor');
-
-      setSponsors((prev) => prev.filter((s) => s.id !== sponsor.id));
       router.refresh();
-    } catch (err: unknown) {
-      alert((err as Error).message);
+    } catch (err) {
+      toast.error('Gagal memperbarui deliverable', (err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const remove = async (s: SponsorData) => {
+    const ok = await toast.confirm({
+      title: `Hapus sponsor ${s.companyName}?`,
+      message: 'Semua deliverable sponsor ini ikut terhapus.',
+      confirmLabel: 'Hapus',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await apiRequest(`/api/v1/sponsors/${s.id}?${qs}`, { method: 'DELETE' });
+      toast.success('Sponsor dihapus');
+      router.refresh();
+    } catch (err) {
+      toast.error('Gagal menghapus sponsor', (err as Error).message);
     }
   };
 
   return (
     <div className="space-y-6">
-      {/* Title & Add Button */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-text">{t('nav.sponsors')}</h1>
-          <p className="text-text-muted text-sm mt-0.5">
-            Mitra sponsor, paket kerjasama, dan pemenuhan benefit deliverable ({sponsors.length} partner)
-          </p>
-        </div>
+      <PageHeader
+        title="Sponsor"
+        description="Paket kemitraan, pembayaran, dan kewajiban (deliverable) yang harus dipenuhi."
+        actions={
+          canManage && (
+            <Button
+              variant="primary"
+              icon={<Plus className="w-4 h-4" />}
+              onClick={() => {
+                setForm({ companyName: '', packageName: 'Gold', packageValue: '', amountPaid: '', repName: '', repEmail: '' });
+                setError(null);
+                setSponsorOpen(true);
+              }}
+            >
+              Tambah sponsor
+            </Button>
+          )
+        }
+      />
 
-        {canManage && (
-          <button
-            onClick={() => setIsSponsorModalOpen(true)}
-            className="px-4 py-2.5 bg-accent hover:bg-accent-hover text-white text-xs font-bold rounded-xl flex items-center gap-2 shadow-sm transition-all"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Tambah Sponsor Baru</span>
-          </button>
-        )}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatCard label="Nilai kontrak" value={formatRupiah(totalValue)} hint={`${sponsors.length} sponsor`} />
+        <StatCard
+          label="Sudah dibayar"
+          value={formatRupiah(totalPaid)}
+          hint={totalValue > 0 ? `${Math.round((totalPaid / totalValue) * 100)}% dari nilai kontrak` : undefined}
+          tone="success"
+        />
+        <StatCard label="Deliverable selesai" value={`${delivered}/${allDeliverables.length}`} />
       </div>
 
-      {/* Grid of Sponsor Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        {sponsors.map((spn) => (
-          <div
-            key={spn.id}
-            className="bg-surface border border-border rounded-2xl p-5 shadow-sm space-y-4 hover:border-accent/40 transition-colors flex flex-col justify-between"
-          >
-            <div>
-              <div className="flex items-start justify-between">
-                <div>
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                    {spn.packageName}
-                  </span>
-                  <h2 className="text-base font-bold text-text mt-2">{spn.companyName}</h2>
-                </div>
-                <div className="flex items-center gap-1">
-                  <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 border border-amber-200 flex items-center justify-center">
-                    <BadgeDollarSign className="w-4 h-4" />
+      {sponsors.length === 0 ? (
+        <Card>
+          <EmptyState icon={<BadgeDollarSign className="w-5 h-5" />} title="Belum ada sponsor" description="Catat sponsor, nilai paket, dan daftar kewajiban yang dijanjikan." />
+        </Card>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {sponsors.map((s) => {
+            const done = s.deliverables.filter((d) => d.status === 'DELIVERED').length;
+            return (
+              <Card key={s.id} className="flex flex-col p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 className="text-base font-semibold">{s.companyName}</h2>
+                    <p className="mt-0.5 text-xs text-text-muted">
+                      {s.packageName}
+                      {s.repName && ` · ${s.repName}`}
+                    </p>
                   </div>
-                  {canManage && (
-                    <button
-                      onClick={() => handleDeleteSponsor(spn)}
-                      title="Hapus Sponsor"
-                      className="p-1.5 text-text-muted hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors ml-1"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                  <Badge tone={PAYMENT[s.paymentStatus]?.tone}>{PAYMENT[s.paymentStatus]?.label || s.paymentStatus}</Badge>
+                </div>
+
+                <div className="mt-4">
+                  <div className="flex justify-between text-[13px]">
+                    <span className="text-text-muted">Pembayaran</span>
+                    <span className="tabular-nums">
+                      {formatRupiah(s.amountPaid)} <span className="text-text-muted">/ {formatRupiah(s.packageValue)}</span>
+                    </span>
+                  </div>
+                  <Progress value={s.packageValue ? (s.amountPaid / s.packageValue) * 100 : 0} tone="success" className="mt-1.5" />
+                </div>
+
+                <div className="mt-4 border-t border-border pt-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs text-text-muted">
+                      Deliverable {s.deliverables.length > 0 && `(${done}/${s.deliverables.length})`}
+                    </p>
+                    {canManage && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeliverableTitle('');
+                          setError(null);
+                          setDeliverableFor(s);
+                        }}
+                        className="text-xs font-medium text-accent hover:underline"
+                      >
+                        Tambah
+                      </button>
+                    )}
+                  </div>
+                  {s.deliverables.length === 0 ? (
+                    <p className="mt-1.5 text-[13px] text-text-subtle">Belum ada deliverable.</p>
+                  ) : (
+                    <ul className="mt-1.5 space-y-0.5">
+                      {s.deliverables.map((d) => {
+                        const Icon = d.status === 'DELIVERED' ? CheckCircle2 : d.status === 'IN_PROGRESS' ? Loader : Circle;
+                        return (
+                          <li key={d.id}>
+                            <button
+                              type="button"
+                              disabled={!canManage || busy === d.id}
+                              onClick={() => cycleDeliverable(s, d)}
+                              title={canManage ? 'Klik untuk mengubah status' : undefined}
+                              className="flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-[13px] enabled:hover:bg-surface-muted disabled:cursor-default"
+                            >
+                              <Icon
+                                className={cn(
+                                  'w-4 h-4 flex-shrink-0',
+                                  d.status === 'DELIVERED' ? 'text-success' : d.status === 'IN_PROGRESS' ? 'text-info' : 'text-text-subtle'
+                                )}
+                              />
+                              <span className={cn('flex-1', d.status === 'DELIVERED' && 'text-text-muted line-through')}>{d.title}</span>
+                              <span className="text-[11px] text-text-subtle">
+                                {d.status === 'DELIVERED' ? 'Selesai' : d.status === 'IN_PROGRESS' ? 'Dikerjakan' : 'Belum'}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   )}
                 </div>
-              </div>
 
-              <div className="pt-3 border-t border-border space-y-1.5 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-text-muted">Nilai Kontrak:</span>
-                  <span className="font-bold tabular-nums text-text">
-                    Rp {spn.packageValue.toLocaleString('id-ID')}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-text-muted">Terealisasi:</span>
-                  <span className="font-semibold tabular-nums text-emerald-700">
-                    Rp {spn.amountPaid.toLocaleString('id-ID')}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center pt-1">
-                  <span className="text-text-muted">Status Bayar:</span>
-                  <span
-                    className={`font-semibold px-2 py-0.5 rounded text-[10px] ${
-                      spn.paymentStatus === 'PAID'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : spn.paymentStatus === 'PARTIAL'
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-rose-100 text-rose-800'
-                    }`}
-                  >
-                    {spn.paymentStatus}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-3 border-t border-border space-y-2">
-              <span className="text-xs font-semibold text-text block">
-                Deliverables ({spn.deliverables.filter((d) => d.status === 'DELIVERED').length}/
-                {spn.deliverables.length}):
-              </span>
-              <ul className="space-y-1">
-                {spn.deliverables.map((d) => (
-                  <li
-                    key={d.id}
-                    className="flex items-center gap-1.5 text-xs text-text-muted bg-surface-muted p-1.5 rounded-lg border border-border"
-                  >
-                    {d.status === 'DELIVERED' ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-                    ) : (
-                      <Clock className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
-                    )}
-                    <span className="line-clamp-1">{d.title}</span>
-                  </li>
-                ))}
-                {spn.deliverables.length === 0 && (
-                  <li className="text-xs text-text-muted italic">Belum ada deliverable</li>
+                {canManage && (
+                  <div className="mt-auto flex justify-end pt-3">
+                    <Button size="sm" variant="ghost" aria-label={`Hapus ${s.companyName}`} onClick={() => remove(s)}>
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Button>
+                  </div>
                 )}
-              </ul>
-
-              {canManage && (
-                <button
-                  onClick={() => {
-                    setSelectedSponsorForDeliverable(spn);
-                    setIsDeliverableModalOpen(true);
-                  }}
-                  className="w-full py-1.5 bg-surface-muted hover:bg-border text-text text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 border border-border transition-colors mt-2"
-                >
-                  <FileCheck className="w-3.5 h-3.5 text-accent" />
-                  <span>Tambah Deliverable</span>
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Modal Tambah Sponsor */}
-      {isSponsorModalOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-2xl max-w-md w-full p-6 shadow-xl border border-border space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="text-base font-bold text-text">Tambah Sponsor Baru</h3>
-              <button
-                onClick={() => setIsSponsorModalOpen(false)}
-                className="text-text-muted hover:text-text p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {errorMessage && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                <span>{errorMessage}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleCreateSponsor} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-text mb-1">Nama Perusahaan / Brand *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Contoh: PT Bank Central Asia"
-                  value={companyName}
-                  onChange={(e) => setCompanyName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-text mb-1">Nama Paket Kemitraan *</label>
-                <select
-                  value={packageName}
-                  onChange={(e) => setPackageName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                >
-                  <option value="Platinum Partner">Platinum Partner</option>
-                  <option value="Gold Partner">Gold Partner</option>
-                  <option value="Silver Partner">Silver Partner</option>
-                  <option value="Bronze Partner">Bronze Partner</option>
-                  <option value="Official Beverage">Official Beverage</option>
-                  <option value="Official Banking">Official Banking</option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-text mb-1">Nilai Kontrak (Rp) *</label>
-                  <input
-                    type="number"
-                    required
-                    placeholder="Contoh: 100000000"
-                    value={packageValue}
-                    onChange={(e) => setPackageValue(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-text mb-1">Uang Muka / Dibayar (Rp)</label>
-                  <input
-                    type="number"
-                    placeholder="Contoh: 50000000"
-                    value={amountPaid}
-                    onChange={(e) => setAmountPaid(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-text mb-1">Nama PIC Sponsor</label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: Maya Safira"
-                    value={repName}
-                    onChange={(e) => setRepName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-text mb-1">Email PIC</label>
-                  <input
-                    type="email"
-                    placeholder="pic@perusahaan.co.id"
-                    value={repEmail}
-                    onChange={(e) => setRepEmail(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setIsSponsorModalOpen(false)}
-                  className="px-4 py-2 bg-surface-muted hover:bg-border text-text font-semibold rounded-xl"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="px-4 py-2 bg-accent hover:bg-accent-hover text-white font-bold rounded-xl disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Menyimpan...' : 'Simpan Sponsor'}
-                </button>
-              </div>
-            </form>
-          </div>
+              </Card>
+            );
+          })}
         </div>
       )}
 
-      {/* Modal Tambah Deliverable */}
-      {isDeliverableModalOpen && selectedSponsorForDeliverable && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-2xl max-w-md w-full p-6 shadow-xl border border-border space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <div>
-                <h3 className="text-base font-bold text-text">Tambah Deliverable Kemitraan</h3>
-                <p className="text-text-muted text-xs">Untuk {selectedSponsorForDeliverable.companyName}</p>
-              </div>
-              <button
-                onClick={() => setIsDeliverableModalOpen(false)}
-                className="text-text-muted hover:text-text p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {errorMessage && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                <span>{errorMessage}</span>
-              </div>
+      <Modal
+        open={sponsorOpen}
+        onClose={() => setSponsorOpen(false)}
+        title="Tambah sponsor"
+        footer={
+          <>
+            <Button onClick={() => setSponsorOpen(false)}>Batal</Button>
+            <Button variant="primary" type="submit" form="sponsor-form" loading={saving}>
+              Simpan
+            </Button>
+          </>
+        }
+      >
+        <form id="sponsor-form" onSubmit={submitSponsor} className="grid gap-4 sm:grid-cols-2" noValidate>
+          <Field label="Nama perusahaan" required className="sm:col-span-2">
+            {(id) => (
+              <input id={id} value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} className="input" autoFocus />
             )}
+          </Field>
+          <Field label="Paket">
+            {(id) => (
+              <select id={id} value={form.packageName} onChange={(e) => setForm({ ...form, packageName: e.target.value })} className="input">
+                {['Platinum', 'Gold', 'Silver', 'Bronze', 'Media partner', 'In-kind'].map((p) => (
+                  <option key={p}>{p}</option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <Field label="Nilai paket (Rp)" required>
+            {(id) => (
+              <input id={id} type="number" min={0} value={form.packageValue} onChange={(e) => setForm({ ...form, packageValue: e.target.value })} className="input" />
+            )}
+          </Field>
+          <Field label="Sudah dibayar (Rp)" hint="Status pembayaran dihitung otomatis.">
+            {(id) => (
+              <input id={id} type="number" min={0} value={form.amountPaid} onChange={(e) => setForm({ ...form, amountPaid: e.target.value })} className="input" />
+            )}
+          </Field>
+          <Field label="Nama perwakilan">
+            {(id) => <input id={id} value={form.repName} onChange={(e) => setForm({ ...form, repName: e.target.value })} className="input" />}
+          </Field>
+          <Field label="Email perwakilan" className="sm:col-span-2">
+            {(id) => (
+              <input id={id} type="email" value={form.repEmail} onChange={(e) => setForm({ ...form, repEmail: e.target.value })} className="input" />
+            )}
+          </Field>
+          {error && (
+            <p className="sm:col-span-2 rounded-lg bg-danger-subtle px-3 py-2 text-[13px] text-danger" role="alert">
+              {error}
+            </p>
+          )}
+        </form>
+      </Modal>
 
-            <form onSubmit={handleCreateDeliverable} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-text mb-1">Judul / Bentuk Benefit *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Contoh: Penayangan Video Promosi 60 Detik di LED Screen"
-                  value={deliverableTitle}
-                  onChange={(e) => setDeliverableTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-surface-muted border border-border text-text focus:outline-none focus:border-accent"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setIsDeliverableModalOpen(false)}
-                  className="px-4 py-2 bg-surface-muted hover:bg-border text-text font-semibold rounded-xl"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="px-4 py-2 bg-accent hover:bg-accent-hover text-white font-bold rounded-xl disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Menyimpan...' : 'Simpan Deliverable'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <Modal
+        open={!!deliverableFor}
+        onClose={() => setDeliverableFor(null)}
+        title="Tambah deliverable"
+        description={deliverableFor?.companyName}
+        size="sm"
+        footer={
+          <>
+            <Button onClick={() => setDeliverableFor(null)}>Batal</Button>
+            <Button variant="primary" type="submit" form="deliverable-form" loading={saving}>
+              Simpan
+            </Button>
+          </>
+        }
+      >
+        <form id="deliverable-form" onSubmit={submitDeliverable} className="space-y-4" noValidate>
+          <Field label="Deliverable" required>
+            {(id) => (
+              <input
+                id={id}
+                value={deliverableTitle}
+                onChange={(e) => setDeliverableTitle(e.target.value)}
+                className="input"
+                placeholder="Logo di backdrop panggung utama"
+                autoFocus
+              />
+            )}
+          </Field>
+          {error && (
+            <p className="rounded-lg bg-danger-subtle px-3 py-2 text-[13px] text-danger" role="alert">
+              {error}
+            </p>
+          )}
+        </form>
+      </Modal>
     </div>
   );
 }

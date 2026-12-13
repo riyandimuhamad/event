@@ -1,12 +1,12 @@
 import { NextRequest } from 'next/server';
 import { getCurrentActor } from '@/lib/auth/session';
 import { VolunteerService } from '@/server/services/volunteer.service';
-import { jsonSuccess, jsonError } from '@/lib/api-response';
+import { jsonSuccess, jsonError, apiError } from '@/lib/api-response';
 
 export async function POST(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const orgSlug = searchParams.get('orgSlug') || 'nusantara-creative';
+    const orgSlug = searchParams.get('orgSlug') || '';
     const eventId = searchParams.get('eventId');
 
     if (!eventId) {
@@ -27,14 +27,16 @@ export async function POST(req: NextRequest) {
       shirtSize: body.shirtSize,
       divisionId: body.divisionId || undefined,
       registrationStatus: body.registrationStatus || 'APPROVED',
+      shiftId: body.shiftId || undefined,
     });
 
     return jsonSuccess(created, 201);
   } catch (err: unknown) {
+    if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
     if (error.message === 'FORBIDDEN') {
       return jsonError('FORBIDDEN', 'Hanya Kepala Divisi, Manajer Acara, atau Pemilik yang dapat menambah relawan', 403);
     }
-    return jsonError('INTERNAL_ERROR', error.message || 'Gagal mendaftarkan relawan', 400);
+    return apiError(err, 'Gagal mendaftarkan relawan', 400);
   }
 }

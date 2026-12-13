@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { getCurrentActor } from '@/lib/auth/session';
 import { VolunteerService } from '@/server/services/volunteer.service';
-import { jsonSuccess, jsonError } from '@/lib/api-response';
+import { jsonSuccess, jsonError, apiError } from '@/lib/api-response';
 
 export async function DELETE(
   req: NextRequest,
@@ -9,7 +9,7 @@ export async function DELETE(
 ) {
   try {
     const { searchParams } = new URL(req.url);
-    const orgSlug = searchParams.get('orgSlug') || 'nusantara-creative';
+    const orgSlug = searchParams.get('orgSlug') || '';
     const eventId = searchParams.get('eventId');
 
     const actor = await getCurrentActor(orgSlug, eventId || undefined);
@@ -17,11 +17,12 @@ export async function DELETE(
 
     return jsonSuccess({ message: 'Relawan berhasil dihapus', volunteer: deleted });
   } catch (err: unknown) {
+    if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
     if (error.message === 'FORBIDDEN') {
       return jsonError('FORBIDDEN', 'Hanya Manajer Acara atau Pemilik yang dapat menghapus relawan', 403);
     }
-    return jsonError('INTERNAL_ERROR', error.message || 'Gagal menghapus relawan', 400);
+    return apiError(err, 'Gagal menghapus relawan', 400);
   }
 }
 
@@ -31,7 +32,7 @@ export async function PATCH(
 ) {
   try {
     const { searchParams } = new URL(req.url);
-    const orgSlug = searchParams.get('orgSlug') || 'nusantara-creative';
+    const orgSlug = searchParams.get('orgSlug') || '';
     const eventId = searchParams.get('eventId');
 
     const actor = await getCurrentActor(orgSlug, eventId || undefined);
@@ -48,10 +49,11 @@ export async function PATCH(
 
     return jsonSuccess({ message: 'Data volunteer berhasil diperbarui', volunteer: updated });
   } catch (err: unknown) {
+    if ((err as Error)?.message === 'UNAUTHORIZED') return apiError(err, '');
     const error = err as Error;
     if (error.message === 'FORBIDDEN') {
       return jsonError('FORBIDDEN', 'Tidak memiliki izin untuk mengubah data volunteer', 403);
     }
-    return jsonError('INTERNAL_ERROR', error.message || 'Gagal memperbarui data volunteer', 400);
+    return apiError(err, 'Gagal memperbarui data volunteer', 400);
   }
 }

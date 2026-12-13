@@ -1,5 +1,7 @@
+import { prisma } from '@eventops/db';
 import React from 'react';
 import { getCurrentActor } from '@/lib/auth/session';
+import { requireRead } from '@/lib/auth/guard';
 import { VolunteerService } from '@/server/services/volunteer.service';
 import { DivisionService } from '@/server/services/division.service';
 import { VolunteersClient } from '@/components/features/VolunteersClient';
@@ -13,9 +15,14 @@ interface VolunteersPageProps {
 
 export default async function VolunteersPage({ params }: VolunteersPageProps) {
   const actor = await getCurrentActor(params.orgSlug, params.eventId);
+  requireRead(actor, 'volunteer', params.eventId);
   const rawVolunteers = await VolunteerService.getVolunteers(actor, params.eventId);
   const rawDivisions = await DivisionService.getDivisions(actor, params.eventId);
   const rawShifts = await VolunteerService.getShifts(actor, params.eventId);
+  const event = await prisma.event.findFirst({
+    where: { id: params.eventId, organizationId: actor.organizationId },
+    select: { name: true },
+  });
 
   const volunteers = rawVolunteers.map((v) => ({
     id: v.id,
@@ -53,6 +60,8 @@ export default async function VolunteersPage({ params }: VolunteersPageProps) {
     divisionName: s.division?.name || '',
     startsAt: s.startsAt.toISOString(),
     endsAt: s.endsAt.toISOString(),
+    capacity: s.capacity,
+    assigned: s._count.volunteerShifts,
   }));
 
   return (
@@ -63,6 +72,7 @@ export default async function VolunteersPage({ params }: VolunteersPageProps) {
       actor={actor}
       orgSlug={params.orgSlug}
       eventId={params.eventId}
+      eventName={event?.name}
     />
   );
 }

@@ -1,0 +1,34 @@
+export function cn(...classes: Array<string | false | null | undefined>) {
+  return classes.filter(Boolean).join(' ');
+}
+
+export function formatRupiah(n: number) {
+  return 'Rp ' + Math.round(n).toLocaleString('id-ID');
+}
+
+export function formatDate(d: string | Date, withTime = false) {
+  const date = typeof d === 'string' ? new Date(d) : d;
+  return date.toLocaleString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    ...(withTime ? { hour: '2-digit', minute: '2-digit' } : {}),
+    timeZone: 'Asia/Jakarta',
+  });
+}
+
+export function cleanName(name: string) {
+  return name.replace(/\s*\(.*?\)\s*/g, '').trim();
+}
+
+
+/** Calendar day (YYYY-MM-DD) in Asia/Jakarta, used for "same day" business rules. */
+export function jakartaDay(d: string | Date = new Date()) {
+  const date = typeof d === 'string' ? new Date(d) : d;
+  return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+}
+
+export function formatTime(d: string | Date) {
+  const date = typeof d === 'string' ? new Date(d) : d;
+  return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
+}

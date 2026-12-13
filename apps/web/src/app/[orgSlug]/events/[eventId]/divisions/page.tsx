@@ -1,5 +1,6 @@
 import React from 'react';
 import { getCurrentActor } from '@/lib/auth/session';
+import { requireRead } from '@/lib/auth/guard';
 import { DivisionService } from '@/server/services/division.service';
 import { prisma, withOrgScope } from '@eventops/db';
 import { DivisionsClient } from '@/components/features/DivisionsClient';
@@ -13,6 +14,7 @@ interface DivisionsPageProps {
 
 export default async function DivisionsPage({ params }: DivisionsPageProps) {
   const actor = await getCurrentActor(params.orgSlug, params.eventId);
+  requireRead(actor, 'division', params.eventId);
   const [divisions, users] = await Promise.all([
     DivisionService.getDivisions(actor, params.eventId),
     prisma.user.findMany({

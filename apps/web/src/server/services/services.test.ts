@@ -309,22 +309,33 @@ describe('EventOps Domain Services Integration Tests', () => {
   });
 
   describe('BenefitService', () => {
-    it('disburses fee with proofFileId by Owner/Manager and writes audit log', async () => {
+    it('follows UNPAID → PROCESSING → PAID with a proof file and writes audit log (Rule B8)', async () => {
       const benefit = await prisma.benefit.findFirst({
         where: { eventId, kind: 'FEE', status: 'UNPAID' },
       });
 
       if (benefit) {
-        const proofFileId = crypto.randomUUID();
-        const disbursed = await BenefitService.disburseFee(
-          ownerActor,
-          benefit.id,
-          proofFileId
-        );
-        expect(disbursed.status).toBe('PAID');
-        expect(disbursed.proofFileId).toBe(proofFileId);
+        const proof = await prisma.file.create({
+          data: {
+            organizationId: orgId,
+            storageKey: `test/${crypto.randomUUID()}.pdf`,
+            originalName: 'bukti-transfer.pdf',
+            mimeType: 'application/pdf',
+            sizeBytes: BigInt(1024),
+            sha256: 'test',
+            uploadedBy: ownerActor.userId,
+          },
+        });
 
-        // Audit log written
+        // Jumping straight from UNPAID to PAID is not allowed
+        await expect(BenefitService.disburseFee(ownerActor, benefit.id, proof.id)).rejects.toThrow('diproses dulu');
+
+        await BenefitService.markProcessing(ownerActor, [benefit.id]);
+        const disbursed = await BenefitService.disburseFee(ownerActor, benefit.id, proof.id);
+        expect(disbursed.status).toBe('PAID');
+        expect(disbursed.proofFileId).toBe(proof.id);
+        expect(disbursed.paidAt).toBeTruthy();
+
         const audit = await prisma.auditLog.findFirst({
           where: { entityType: 'Benefit', entityId: benefit.id, action: 'benefit.disbursed' },
         });

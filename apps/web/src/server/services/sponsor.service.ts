@@ -79,6 +79,9 @@ export class SponsorService {
       throw new Error('FORBIDDEN');
     }
 
+    const sponsor = await prisma.sponsor.findFirst({ where: { id: sponsorId, eventId } });
+    if (!sponsor) throw new Error('NOT_FOUND');
+
     const created = await prisma.sponsorDeliverable.create({
       data: {
         sponsorId,
@@ -98,6 +101,46 @@ export class SponsorService {
     });
 
     return created;
+  }
+
+  public static async updateDeliverableStatus(
+    actor: Actor,
+    eventId: string,
+    sponsorId: string,
+    deliverableId: string,
+    status: 'PENDING' | 'IN_PROGRESS' | 'DELIVERED'
+  ) {
+    if (!RbacGuard.can(actor, 'write', 'sponsor', { organizationId: actor.organizationId, eventId })) {
+      throw new Error('FORBIDDEN');
+    }
+    const deliverable = await prisma.sponsorDeliverable.findFirst({
+      where: { id: deliverableId, sponsorId, sponsor: { eventId } },
+      include: { sponsor: { select: { paymentStatus: true } } },
+    });
+    if (!deliverable) throw new Error('NOT_FOUND');
+
+    // Rule B10: a deliverable cannot be marked delivered while the sponsor has paid nothing.
+    if (status === 'DELIVERED' && deliverable.sponsor.paymentStatus === 'UNPAID') {
+      throw new Error('Deliverable belum bisa ditandai selesai karena sponsor belum melakukan pembayaran');
+    }
+
+    const updated = await prisma.sponsorDeliverable.update({
+      where: { id: deliverable.id },
+      data: { status, deliveredAt: status === 'DELIVERED' ? new Date() : null },
+    });
+
+    await AuditLogger.log({
+      organizationId: actor.organizationId,
+      eventId,
+      actorId: actor.userId,
+      action: 'sponsor_deliverable.updated',
+      entityType: 'SponsorDeliverable',
+      entityId: deliverable.id,
+      before: { status: deliverable.status },
+      after: { title: deliverable.title, status },
+    });
+
+    return updated;
   }
 
   public static async deleteSponsor(actor: Actor, eventId: string, sponsorId: string) {

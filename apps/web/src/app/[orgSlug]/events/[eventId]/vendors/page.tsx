@@ -1,5 +1,6 @@
 import React from 'react';
 import { getCurrentActor } from '@/lib/auth/session';
+import { requireRead } from '@/lib/auth/guard';
 import { prisma, withOrgScope } from '@eventops/db';
 import { VendorsClient } from '@/components/features/VendorsClient';
 
@@ -12,8 +13,10 @@ interface VendorsPageProps {
 
 export default async function VendorsPage({ params }: VendorsPageProps) {
   const actor = await getCurrentActor(params.orgSlug, params.eventId);
+  requireRead(actor, 'vendor', params.eventId);
   const rawVendors = await prisma.vendor.findMany({
-    where: withOrgScope(actor.organizationId, { deletedAt: null }),
+    // Vendor admins only see their own vendor.
+    where: withOrgScope(actor.organizationId, { deletedAt: null, ...(actor.eventRole === 'VENDOR_ADMIN' ? { id: actor.vendorId || '' } : {}) }),
     include: {
       orders: { where: { eventId: params.eventId } },
       crews: { where: { eventId: params.eventId, status: 'ACTIVE' } },
