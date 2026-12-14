@@ -330,38 +330,43 @@ export function Tabs<T extends string>({
   className?: string;
 }) {
   return (
-    <div className={cn('flex items-center border-b border-border overflow-x-auto', className)} role="tablist">
-      {items.map((it) => {
-        const active = it.value === value;
-        return (
-          <button
-            key={it.value}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(it.value)}
-            className={cn(
-              'relative -mb-px inline-flex items-center gap-1.5 border-b-2 px-1 py-2.5 text-[13.5px] whitespace-nowrap transition-colors [&+&]:ml-4',
-              active
-                ? 'border-accent text-text font-medium'
-                : 'border-transparent text-text-muted hover:text-text'
-            )}
-          >
-            {it.icon}
-            {it.label}
-            {typeof it.count === 'number' && (
-              <span
-                className={cn(
-                  'rounded-full px-1.5 text-[11px] tabular-nums',
-                  active ? 'bg-accent-subtle text-accent' : 'bg-surface-muted text-text-muted'
-                )}
-              >
-                {it.count}
-              </span>
-            )}
-          </button>
-        );
-      })}
+    <div className={cn('-mx-1 overflow-x-auto px-1 pb-1', className)}>
+      <div
+        className="inline-flex items-center gap-1 rounded-xl border border-white bg-surface p-1 shadow-card"
+        role="tablist"
+      >
+        {items.map((it) => {
+          const active = it.value === value;
+          return (
+            <button
+              key={it.value}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onChange(it.value)}
+              className={cn(
+                'inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] whitespace-nowrap transition-colors [&>svg]:h-4 [&>svg]:w-4',
+                active
+                  ? 'bg-ink font-medium text-white shadow-[0_4px_12px_-4px_rgb(30_32_56/0.5)]'
+                  : 'text-text-muted hover:bg-surface-muted hover:text-text'
+              )}
+            >
+              {it.icon}
+              {it.label}
+              {typeof it.count === 'number' && (
+                <span
+                  className={cn(
+                    'rounded-full px-1.5 text-[11px] tabular-nums',
+                    active ? 'bg-white/15 text-white' : 'bg-surface-muted text-text-muted'
+                  )}
+                >
+                  {it.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

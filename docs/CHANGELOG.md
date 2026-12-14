@@ -7,6 +7,8 @@ Dokumentasi perubahan, penambahan dependensi, dan pencatatan keputusan per miles
 ### Changed
 - Tampilan baru yang lebih bersih: latar abu-lavender lembut, kartu putih melayang dengan bayangan halus, sudut membulat.
 - Sidebar melayang dengan item aktif berbentuk pil gelap (ink); header transparan dengan blur.
+- Halaman masuk/daftar/onboarding: panel navy melayang dan formulir di kartu putih.
+- Tab di semua halaman kini berbentuk pil (aktif = pil gelap); pos check-in Hari H diberi area pindai tersendiri dan daftar check-in memakai avatar.
 - Metrik ringkasan kini berupa ubin terpisah; tombol, input, dan tab disamakan ukurannya (h-8/h-10/h-11).
 
 ### Added

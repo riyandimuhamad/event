@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { CheckCircle2, AlertTriangle, XCircle, CloudOff, RefreshCw, Lock, Unlock, ScanLine, Users, Utensils, Plus, Camera, HardHat, LogIn, LogOut } from 'lucide-react';
-import { Badge, Button, Card, CardHeader, EmptyState, Field, Modal, PageHeader, Progress, SearchInput, Segmented, MetricGrid, StatCard, Tabs, apiRequest, cn } from '@/components/ui/kit';
+import { Avatar, Badge, Button, Card, CardHeader, EmptyState, Field, Modal, PageHeader, Progress, SearchInput, Segmented, MetricGrid, StatCard, Tabs, apiRequest, cn } from '@/components/ui/kit';
 import { useToast } from '@/components/ui/Toast';
 import { formatTime } from '@/lib/format';
 import { QrScannerModal } from './qr-scanner';
@@ -562,10 +562,15 @@ export function DayOfClient(props: Props) {
                   ]}
                 />
               </div>
-              <form onSubmit={submitCheckIn} className="flex flex-col gap-2 sm:flex-row">
+              <div className="rounded-2xl bg-surface-sunken p-3 sm:p-4">
+                <div className="mb-2.5 flex items-center gap-2 text-[12.5px] font-medium text-text-muted">
+                  <ScanLine className="h-4 w-4" />
+                  {direction === 'in' ? 'Kode volunteer yang datang' : 'Kode volunteer yang pulang'}
+                </div>
+                <form onSubmit={submitCheckIn} className="flex flex-col gap-2 sm:flex-row">
                 <input
                   ref={codeRef}
-                  className="input h-12 flex-1 font-mono text-lg uppercase tracking-wide"
+                  className="input h-12 w-full shrink-0 sm:w-auto sm:flex-1 border-white bg-surface shadow-card font-mono text-lg uppercase tracking-wide"
                   placeholder="VOL-0001"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
@@ -582,6 +587,7 @@ export function DayOfClient(props: Props) {
                   </Button>
                 </div>
               </form>
+              </div>
               <QrScannerModal open={scanning} onClose={() => setScanning(false)} onDetected={onScanned} />
 
               {result && (
@@ -616,12 +622,16 @@ export function DayOfClient(props: Props) {
             <CardHeader title="Check-in terakhir" />
             <div className="px-5 pb-4">
               {props.recentCheckIns.length === 0 ? (
-                <p className="text-sm text-text-muted">Belum ada check-in hari ini.</p>
+                <div className="grid place-items-center rounded-xl bg-surface-muted px-4 py-8 text-center text-sm text-text-muted">
+                  <Users className="mb-2 h-5 w-5 text-text-subtle" />
+                  Belum ada check-in hari ini.
+                </div>
               ) : (
-                <ul className="divide-y divide-border">
+                <ul className="divide-y divide-border-subtle">
                   {props.recentCheckIns.map((c) => (
-                    <li key={c.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-                      <div className="min-w-0">
+                    <li key={c.id} className="flex items-center gap-3 py-2.5 text-sm">
+                      <Avatar name={c.fullName} size={34} />
+                      <div className="min-w-0 flex-1">
                         <div className="truncate font-medium text-text">{c.fullName}</div>
                         <div className="truncate text-xs text-text-muted">{c.code} · {c.shiftName}</div>
                       </div>
