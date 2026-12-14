@@ -33,7 +33,7 @@ Dokumentasi perubahan, penambahan dependensi, dan pencatatan keputusan per miles
 - Tata letak mobile: grid tidak lagi melebar karena tabel (horizontal scroll di Ringkasan), tabel Volunteer dan Panitia menjadi kartu di layar kecil, baris aksi vendor tidak terpotong.
 
 ### Desain
-- Sistem desain v2: palet stone hangat dengan aksen maroon, bayangan tipis hanya di kartu/menu/modal, metrik dalam satu panel bergaris (`MetricGrid`), tab bergaris bawah, input 36 px.
+- Sistem desain v2: palet stone hangat dengan aksen indigo (`#4338CA`, menggantikan maroon; juga di sertifikat dan ID card), bayangan tipis hanya di kartu/menu/modal, metrik dalam satu panel bergaris (`MetricGrid`), tab bergaris bawah, input 36 px.
 - App shell: pemilih organisasi, breadcrumb Organisasi › Event › Halaman dengan pemilih event di header, menu akun, logo baru.
 - Halaman Event kosong menampilkan langkah awal (buat event, undang tim, divisi & shift, rekrut volunteer).
 - Skeleton saat memuat halaman event, halaman error dan 404.

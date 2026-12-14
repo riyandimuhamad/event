@@ -164,9 +164,9 @@ export function PostEventClient({ orgSlug, eventId, canManage, pendingGeneration
 * { box-sizing: border-box; }
 body { margin: 0; font-family: Georgia, 'Times New Roman', serif; color: #1a1a19; }
 .page { width: 297mm; height: 210mm; padding: 18mm; }
-.frame { height: 100%; border: 1.5px solid #7a2a2e; padding: 16mm 20mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; }
+.frame { height: 100%; border: 1.5px solid #4338ca; padding: 16mm 20mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; }
 .org { font-family: system-ui, sans-serif; font-size: 11pt; letter-spacing: .2em; text-transform: uppercase; color: #6b6b66; }
-h1 { font-size: 34pt; font-weight: normal; margin: 6mm 0 2mm; color: #7a2a2e; }
+h1 { font-size: 34pt; font-weight: normal; margin: 6mm 0 2mm; color: #4338ca; }
 .lead { font-size: 12pt; color: #6b6b66; }
 .name { font-size: 30pt; margin: 6mm 0 2mm; }
 .role { font-family: system-ui, sans-serif; font-size: 12pt; }

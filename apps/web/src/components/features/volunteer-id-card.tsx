@@ -36,7 +36,7 @@ export function VolunteerIdCard({ open, onClose, eventName, volunteer }: Props) 
         .div{font-size:10px;color:#555}
         img{width:36mm;height:36mm;margin:10px auto 4px;display:block}
         .code{font-family:monospace;font-size:12px;font-weight:600}
-        .role{margin-top:8px;font-size:9px;background:#7A2A2E;color:#fff;border-radius:4px;padding:3px}
+        .role{margin-top:8px;font-size:9px;background:#4338CA;color:#fff;border-radius:4px;padding:3px}
       </style></head><body><div class="card">
       <div class="ev">${eventName}</div>
       <div class="name">${volunteer.fullName}</div>
