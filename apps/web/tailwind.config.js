@@ -33,11 +33,13 @@ module.exports = {
         'danger-subtle': 'rgb(var(--danger-subtle) / <alpha-value>)',
         info: 'rgb(var(--info) / <alpha-value>)',
         'info-subtle': 'rgb(var(--info-subtle) / <alpha-value>)',
+        ink: 'rgb(var(--ink) / <alpha-value>)',
       },
       boxShadow: {
         xs: 'var(--shadow-xs)',
         sm: 'var(--shadow-sm)',
         lg: 'var(--shadow-lg)',
+        card: 'var(--shadow-card)',
       },
       opacity: {
         12: '0.12',

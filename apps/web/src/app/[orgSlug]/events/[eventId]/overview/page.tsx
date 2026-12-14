@@ -12,6 +12,8 @@ import {
   ClipboardList,
   UtensilsCrossed,
   Wallet,
+  ShieldAlert,
+  ListTodo,
 } from 'lucide-react';
 import { prisma } from '@eventops/db';
 import { getCurrentActor } from '@/lib/auth/session';
@@ -20,6 +22,7 @@ import { Badge, Card, CardHeader, PageHeader, Progress, MetricGrid, StatCard, Em
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { formatDate } from '@/lib/format';
 import { VolunteerHome } from '@/components/features/VolunteerHome';
+import { BarChart, DonutChart } from '@/components/ui/charts';
 import { auditActionLabel, auditSubject, relativeTime } from '@/lib/audit-labels';
 
 interface OverviewPageProps {
@@ -62,6 +65,27 @@ export default async function OverviewPage({ params }: OverviewPageProps) {
         prisma.inventoryItem.count({ where: { eventId: event.id } }),
       ])
     : [0, 0, 0];
+
+  const [statusGroups, assignments, openIncidents, overdueTasks, nextAgenda] = await Promise.all([
+    prisma.volunteer.groupBy({ by: ['registrationStatus'], where: { eventId: event.id, deletedAt: null }, _count: { _all: true } }),
+    prisma.volunteerShift.findMany({
+      where: { shift: { eventId: event.id }, volunteer: { deletedAt: null }, status: { not: 'CANCELLED' } },
+      select: { checkedInAt: true, shift: { select: { divisionId: true } } },
+    }),
+    prisma.incident.count({ where: { eventId: event.id, status: 'OPEN' } }),
+    prisma.task.count({ where: { eventId: event.id, status: { not: 'DONE' }, dueAt: { lt: new Date() } } }),
+    prisma.rundownItem.findFirst({ where: { eventId: event.id, status: { in: ['PLANNED', 'RUNNING'] }, endsAt: { gt: new Date() } }, orderBy: { startsAt: 'asc' } }),
+  ]);
+  const countStatus = (st: string) => statusGroups.find((g) => g.registrationStatus === st)?._count._all || 0;
+  const volunteerSlices = [
+    { label: 'Diterima', value: countStatus('APPROVED'), color: 'rgb(var(--accent))' },
+    { label: 'Menunggu', value: countStatus('PENDING'), color: 'rgb(56 189 248)' },
+    { label: 'Ditolak/mundur', value: countStatus('REJECTED') + countStatus('WITHDRAWN'), color: 'rgb(var(--border-strong))' },
+  ];
+  const attendanceBars = divisions.map((d: { id: string; name: string; code: string }) => {
+    const rows = assignments.filter((a) => a.shift.divisionId === d.id);
+    return { label: d.code || d.name, value: rows.filter((a) => a.checkedInAt).length, total: rows.length };
+  });
 
   const setupSteps = [
     { done: divisions.length > 0, label: 'Susun divisi dan tunjuk kepala divisi', href: `${base}/divisions` },
@@ -175,6 +199,73 @@ export default async function OverviewPage({ params }: OverviewPageProps) {
           hint={metrics.totalFeesCount > 0 ? `${metrics.feePercentage}% selesai` : 'Dibuat di Pasca-event'}
         />
       </MetricGrid>
+
+      {(metrics.totalVolunteers > 0 || assignments.length > 0) && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
+          <Card className="lg:col-span-2">
+            <CardHeader title="Status volunteer" description="Komposisi pendaftar saat ini" />
+            <div className="px-5 pb-6 pt-2">
+              <DonutChart data={volunteerSlices} centerLabel="pendaftar" />
+            </div>
+          </Card>
+          <Card className="lg:col-span-3">
+            <CardHeader
+              title="Kehadiran per divisi"
+              description="Check-in dibanding penugasan shift. Arahkan kursor ke batang untuk angka."
+              actions={
+                <Link href={`${base}/day-of`} className="text-[13px] font-medium text-accent hover:underline">
+                  Buka Hari H
+                </Link>
+              }
+            />
+            <div className="px-5 pb-5 pt-3 sm:px-6">
+              {attendanceBars.length === 0 ? (
+                <p className="py-10 text-center text-[13px] text-text-subtle">Belum ada divisi.</p>
+              ) : (
+                <BarChart data={attendanceBars} height={220} />
+              )}
+              <div className="mt-4 flex items-center gap-4 text-[12px] text-text-muted">
+                <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-accent" />Sudah check-in</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-surface-sunken ring-1 ring-border" />Ditugaskan</span>
+              </div>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {(openIncidents > 0 || overdueTasks > 0 || nextAgenda) && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {nextAgenda && (
+            <Link href={`${base}/rundown`} className="card group flex items-center gap-3 px-4 py-3.5 hover:shadow-lg">
+              <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-info-subtle text-info"><CalendarDays className="h-4 w-4" /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[12px] text-text-muted">{nextAgenda.status === 'RUNNING' ? 'Sedang berlangsung' : 'Agenda berikutnya'}</span>
+                <span className="block truncate text-[13.5px] font-medium text-text">
+                  {timeRange(nextAgenda.startsAt, nextAgenda.endsAt)} · {nextAgenda.title}
+                </span>
+              </span>
+            </Link>
+          )}
+          {openIncidents > 0 && (
+            <Link href={`${base}/incidents`} className="card group flex items-center gap-3 px-4 py-3.5 hover:shadow-lg">
+              <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-danger-subtle text-danger"><ShieldAlert className="h-4 w-4" /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[12px] text-text-muted">Insiden</span>
+                <span className="block text-[13.5px] font-medium text-text">{openIncidents} belum tertangani</span>
+              </span>
+            </Link>
+          )}
+          {overdueTasks > 0 && (
+            <Link href={`${base}/tasks`} className="card group flex items-center gap-3 px-4 py-3.5 hover:shadow-lg">
+              <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-warning-subtle text-warning"><ListTodo className="h-4 w-4" /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[12px] text-text-muted">Tugas</span>
+                <span className="block text-[13.5px] font-medium text-text">{overdueTasks} lewat tenggat</span>
+              </span>
+            </Link>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">

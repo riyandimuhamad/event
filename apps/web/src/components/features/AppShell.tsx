@@ -37,6 +37,7 @@ import { Actor, RbacGuard } from '@eventops/shared';
 import { Avatar, cn } from '@/components/ui/kit';
 import { LogoMark } from '@/components/ui/logo';
 import { NotificationBell } from './notification-bell';
+import { CommandSearch, SearchItem } from './command-search';
 
 export interface ShellEvent {
   id: string;
@@ -315,11 +316,13 @@ function NavLink({ item, active }: { item: NavItem; active: boolean }) {
       href={item.href}
       aria-current={active ? 'page' : undefined}
       className={cn(
-        'group flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors',
-        active ? 'bg-surface font-medium text-text shadow-xs ring-1 ring-border' : 'text-text-muted hover:bg-surface-sunken hover:text-text'
+        'group flex h-[34px] items-center gap-3 rounded-[10px] px-2.5 text-[13.5px] transition-colors',
+        active
+          ? 'bg-ink font-medium text-white shadow-[0_6px_16px_-6px_rgb(30_32_56/0.55)]'
+          : 'text-text-muted hover:bg-surface-sunken hover:text-text'
       )}
     >
-      <Icon className={cn('h-4 w-4 flex-shrink-0', active ? 'text-accent' : 'text-text-subtle group-hover:text-text-muted')} />
+      <Icon className={cn('h-[17px] w-[17px] flex-shrink-0', active ? 'text-white' : 'text-text-subtle group-hover:text-text-muted')} />
       <span className="truncate">{item.title}</span>
     </Link>
   );
@@ -347,6 +350,12 @@ export function AppShell({ orgSlug, orgName, event, events, organizations, actor
     { title: 'Pengaturan', href: `/${orgSlug}/settings`, icon: Settings, show: true },
   ];
 
+  const searchItems: SearchItem[] = [
+    ...orgLinks.map((i) => ({ title: i.title, href: i.href, group: orgName, icon: i.icon })),
+    ...groups.flatMap((g) => g.items.map((i) => ({ title: i.title, href: i.href, group: event ? `${event.name}${g.label ? ` · ${g.label}` : ''}` : '', icon: i.icon }))),
+    ...events.filter((e) => e.id !== event?.id).map((e) => ({ title: e.name, href: `/${orgSlug}/events/${e.id}/overview`, group: 'Event lain', icon: CalendarDays })),
+  ];
+
   const sidebar = (
     <div className="flex h-full flex-col">
       <div className="px-3 pb-2 pt-3">
@@ -368,7 +377,7 @@ export function AppShell({ orgSlug, orgName, event, events, organizations, actor
               {event.name}
             </p>
             {groups.map((group, gi) => (
-              <div key={gi} className={gi > 0 ? 'mt-4' : ''}>
+              <div key={gi} className={gi > 0 ? 'mt-3' : ''}>
                 {group.label && <p className="px-2 pb-1 text-[11px] font-medium text-text-subtle">{group.label}</p>}
                 <ul className="space-y-0.5">
                   {group.items.map((item) => (
@@ -383,7 +392,7 @@ export function AppShell({ orgSlug, orgName, event, events, organizations, actor
         )}
       </nav>
 
-      <div className="border-t border-border px-4 py-3 text-[11px] text-text-subtle">
+      <div className="mx-3 mb-3 rounded-xl bg-surface-muted px-3 py-2.5 text-[11.5px] text-text-subtle">
         Masuk sebagai <span className="font-medium text-text-muted">{user.roleLabel}</span>
       </div>
     </div>
@@ -391,12 +400,14 @@ export function AppShell({ orgSlug, orgName, event, events, organizations, actor
 
   return (
     <div className="min-h-screen bg-bg">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 border-r border-border bg-surface-muted lg:block">{sidebar}</aside>
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[264px] p-3 lg:block">
+        <div className="h-full overflow-hidden rounded-2xl border border-white bg-surface shadow-card">{sidebar}</div>
+      </aside>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <div className="absolute inset-0 bg-[rgb(28_25_23/0.45)] animate-fade-in" onClick={() => setMobileOpen(false)} aria-hidden="true" />
-          <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] border-r border-border bg-surface-muted shadow-lg animate-pop-in">
+          <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] bg-surface shadow-lg animate-pop-in">
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
@@ -410,8 +421,8 @@ export function AppShell({ orgSlug, orgName, event, events, organizations, actor
         </div>
       )}
 
-      <div className="lg:pl-60">
-        <header className="no-print sticky top-0 z-20 flex h-12 items-center gap-2 border-b border-border bg-surface/90 px-3 backdrop-blur supports-[backdrop-filter]:bg-surface/75 sm:px-5">
+      <div className="lg:pl-[264px]">
+        <header className="no-print sticky top-0 z-20 flex h-16 items-center gap-2 bg-bg/85 px-3 backdrop-blur supports-[backdrop-filter]:bg-bg/70 sm:px-5 lg:px-8">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -439,13 +450,16 @@ export function AppShell({ orgSlug, orgName, event, events, organizations, actor
             )}
           </nav>
 
+          <div className="md:w-[300px]">
+            <CommandSearch items={searchItems} />
+          </div>
           <NotificationBell />
           <UserMenu user={user} orgSlug={orgSlug} />
         </header>
 
         <OfflineBanner />
 
-        <main className="mx-auto w-full max-w-[1320px] px-4 pb-16 pt-6 sm:px-6 lg:px-8 lg:pt-7">{children}</main>
+        <main className="mx-auto w-full max-w-[1320px] px-4 pb-16 pt-4 sm:px-6 lg:px-8 lg:pt-6">{children}</main>
       </div>
     </div>
   );

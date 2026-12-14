@@ -51,10 +51,10 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
+    <div className="flex flex-col gap-4 pb-1 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        <h1 className="text-[20px] font-semibold leading-7 tracking-[-0.01em] text-text">{title}</h1>
-        {description && <p className="mt-0.5 text-[13px] text-text-muted">{description}</p>}
+        <h1 className="text-[26px] font-semibold leading-8 tracking-[-0.02em] text-text sm:text-[30px] sm:leading-9">{title}</h1>
+        {description && <p className="mt-1.5 text-[13.5px] text-text-muted">{description}</p>}
         {meta && <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-text-muted">{meta}</div>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -88,9 +88,9 @@ export function CardHeader({
   className?: string;
 }) {
   return (
-    <div className={cn('flex items-start justify-between gap-3 px-5 pt-4 pb-3', className)}>
+    <div className={cn('flex items-start justify-between gap-3 px-5 pb-3 pt-5 sm:px-6', className)}>
       <div className="min-w-0">
-        <h2 className="text-[14px] font-semibold text-text">{title}</h2>
+        <h2 className="text-[15px] font-semibold text-text">{title}</h2>
         {description && <p className="mt-0.5 text-[12.5px] text-text-muted">{description}</p>}
       </div>
       {actions && <div className="flex items-center gap-2 flex-shrink-0">{actions}</div>}
@@ -116,7 +116,7 @@ export function MetricGrid({ children, className }: { children: React.ReactNode;
   const count = React.Children.toArray(children).filter(Boolean).length;
   const cols = { 1: 'lg:grid-cols-1', 2: 'lg:grid-cols-2', 3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4', 5: 'lg:grid-cols-5' }[count] || 'lg:grid-cols-4';
   return (
-    <div className={cn('card grid grid-cols-2 overflow-hidden', cols, className)}>
+    <div className={cn('grid grid-cols-2 gap-3 sm:gap-4', cols, className)}>
       {children}
     </div>
   );
@@ -135,9 +135,9 @@ export function StatCard({
   icon?: React.ReactNode;
 }) {
   return (
-    <div className="-ml-px -mt-px border-l border-t border-border-subtle px-4 py-3.5 sm:px-5">
-      <div className="text-[12px] font-medium text-text-muted">{label}</div>
-      <div className={cn('mt-1 text-[22px] font-semibold leading-7 tracking-[-0.01em] num', TONE_TEXT[tone])}>{value}</div>
+    <div className="min-w-0 rounded-2xl border border-white bg-surface px-4 py-4 shadow-card sm:px-5 sm:py-5">
+      <div className="truncate text-[12.5px] font-medium text-text-muted">{label}</div>
+      <div className={cn('mt-2 truncate text-[22px] font-semibold leading-7 tracking-[-0.01em] num sm:text-[24px]', TONE_TEXT[tone])}>{value}</div>
       {hint && <div className="mt-0.5 truncate text-[12px] text-text-subtle">{hint}</div>}
     </div>
   );
@@ -258,7 +258,7 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          'relative flex max-h-[92vh] w-full flex-col rounded-t-xl border border-border bg-surface shadow-lg animate-pop-in sm:rounded-xl',
+          'relative flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-surface shadow-lg animate-pop-in sm:rounded-2xl',
           width
         )}
       >
@@ -278,7 +278,7 @@ export function Modal({
         </div>
         <div className="overflow-y-auto px-5 py-5">{children}</div>
         {footer && (
-          <div className="flex items-center justify-end gap-2 rounded-b-xl border-t border-border bg-surface-muted/60 px-5 py-3">
+          <div className="flex items-center justify-end gap-2 rounded-b-2xl border-t border-border-subtle bg-surface-muted px-5 py-3">
             {footer}
           </div>
         )}
@@ -379,7 +379,7 @@ export function Segmented<T extends string>({
 }) {
   return (
     <div className="max-w-full overflow-x-auto">
-    <div className="inline-flex rounded-md border border-border bg-surface-muted p-0.5">
+    <div className="inline-flex rounded-[10px] bg-surface-sunken p-1">
       {items.map((it) => (
         <button
           key={it.value}
@@ -387,7 +387,7 @@ export function Segmented<T extends string>({
           aria-pressed={it.value === value}
           onClick={() => onChange(it.value)}
           className={cn(
-            'h-7 shrink-0 whitespace-nowrap rounded-[5px] px-2.5 text-[12.5px] transition-colors',
+            'h-8 shrink-0 whitespace-nowrap rounded-lg px-3 text-[13px] transition-colors',
             it.value === value ? 'bg-surface font-medium text-text shadow-sm' : 'text-text-muted hover:text-text'
           )}
         >

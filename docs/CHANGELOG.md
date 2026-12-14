@@ -2,6 +2,18 @@
 
 Dokumentasi perubahan, penambahan dependensi, dan pencatatan keputusan per milestone sesuai aturan di `rules.md`.
 
+## [0.5.1] - 2026-12-14
+
+### Changed
+- Tampilan baru yang lebih bersih: latar abu-lavender lembut, kartu putih melayang dengan bayangan halus, sudut membulat.
+- Sidebar melayang dengan item aktif berbentuk pil gelap (ink); header transparan dengan blur.
+- Metrik ringkasan kini berupa ubin terpisah; tombol, input, dan tab disamakan ukurannya (h-8/h-10/h-11).
+
+### Added
+- Pencarian cepat di header (tekan `/` atau Ctrl/⌘+K) untuk berpindah antar menu dan event.
+- Grafik di ringkasan event: donut status volunteer dan grafik batang kehadiran per divisi (SVG, tanpa dependensi baru).
+- Kartu ringkas di ringkasan: agenda berikutnya, insiden terbuka, tugas lewat tenggat.
+
 ## [0.5.0] - 2026-12-14
 
 Pelengkapan fitur berdasarkan PRD dan perbandingan dengan sistem sejenis (manajemen event, volunteer, dan run-of-show). Tidak ada dependensi baru.
