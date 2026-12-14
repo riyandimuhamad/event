@@ -36,6 +36,26 @@ Dijalankan dengan akun di `AKUN.md` setelah alur penyiapan selesai.
 | Perwakilan sponsor | Sponsor (hanya sponsornya) | 404 untuk lainnya |
 | Manajer talent | Talent (hanya talentnya) | 404 untuk lainnya |
 
+## Audit kelengkapan fitur (v0.5.0)
+
+Dibandingkan dengan PRD dan sistem sejenis (platform manajemen event, manajemen volunteer, dan run-of-show).
+
+| Area | Sebelum | Sekarang |
+|---|---|---|
+| Tugas divisi (PRD M2) | Model ada, tanpa UI | Papan tugas, penanggung jawab, tenggat, prioritas, notifikasi |
+| Rundown / run of show | Hanya jadwal talent | Rundown seluruh acara, status live, cetak, CSV |
+| Anggaran | Tidak ada | Rencana vs realisasi + pesanan vendor, fee talent, sponsor |
+| Insiden Hari H | Tidak ada | Log insiden, tingkat, penanganan, notifikasi tingkat tinggi |
+| Pendaftaran volunteer (PRD M4) | Hanya input/impor oleh panitia | Formulir publik dengan buka/tutup dan seleksi |
+| Check-out volunteer (M4) | Kolom ada, tanpa UI | Mode check-out di Hari H |
+| Kehadiran kru vendor (M9) | Model ada, tanpa UI | Tab Kru vendor di Hari H |
+| Komunikasi talent (M10) | Model ada, tanpa UI | Riwayat komunikasi per talent |
+| Komentar kebutuhan (M8) | Model ada, tanpa UI | Diskusi di detail kebutuhan |
+| Notifikasi (M12) | Model ada, tanpa UI | Lonceng notifikasi di header |
+| Laporan akhir & ekspor | Tidak ada | Ringkasan cetak/PDF, log aktivitas, 7 jenis CSV |
+
+Masih di luar cakupan: tiket/penjualan untuk penonton, kirim email/WhatsApp otomatis, aplikasi mobile native.
+
 ## Belum dikerjakan / keputusan yang perlu diketahui
 
 - **Login dengan kata sandi menyimpang dari `rules.md` C4** (magic link / Google OAuth, tanpa penyimpanan kata sandi).
@@ -43,6 +63,7 @@ Dijalankan dengan akun di `AKUN.md` setelah alur penyiapan selesai.
   berlaku untuk produksi, magic link perlu layanan email yang belum ada.
 - **Autentikasi ulang untuk aksi sensitif** (C4: pencairan, ubah peran) belum dibuat.
 - **Lupa kata sandi** ditangani Owner/Admin lewat atur ulang di Pengaturan › Tim, karena belum ada pengiriman email.
+- **Notifikasi** hanya di dalam aplikasi (polling 60 detik); belum ada push, email, atau WhatsApp.
 - **Rate limit disimpan di memori**: cukup untuk satu instance. Untuk beberapa instance perlu Redis.
 - **Penyimpanan file** masih driver lokal; driver S3/MinIO sesuai `architecture.md` belum dibuat.
 - Halaman event memakai `loading.tsx` (streaming), sehingga halaman tanpa akses tampil sebagai 404 tetapi dengan

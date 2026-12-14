@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Plus, ClipboardList, ArrowRight, Trash2, CalendarClock, AlertTriangle } from 'lucide-react';
 import { Actor, RequisitionStateMachine, RequisitionStatus } from '@eventops/shared';
 import {
@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/kit';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useToast } from '@/components/ui/Toast';
+import { CommentThread } from './comment-thread';
 
 interface DivisionRef {
   id: string;
@@ -100,7 +101,8 @@ export function RequisitionsClient({ initialRequisitions, divisions, actor, orgS
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const searchParams = useSearchParams();
+  const [detailId, setDetailId] = useState<string | null>(searchParams.get('open'));
 
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({
@@ -499,6 +501,10 @@ export function RequisitionsClient({ initialRequisitions, divisions, actor, orgS
                   </li>
                 ))}
               </ol>
+            </div>
+
+            <div className="border-t border-border-subtle pt-4">
+              <CommentThread endpoint={`/api/v1/requisitions/${detail.id}/comments?${qs}`} currentUserId={actor.userId} />
             </div>
           </div>
         )}

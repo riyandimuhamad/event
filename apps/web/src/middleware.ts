@@ -9,7 +9,7 @@ const PUBLIC_PATHS = ['/', '/login', '/register'];
  */
 export function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
-  if (PUBLIC_PATHS.includes(pathname)) return NextResponse.next();
+  if (PUBLIC_PATHS.includes(pathname) || pathname.startsWith('/daftar/')) return NextResponse.next();
 
   if (!req.cookies.get(SESSION_COOKIE)?.value) {
     const url = req.nextUrl.clone();

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Plus,
   FileSpreadsheet,
@@ -13,6 +13,7 @@ import {
   X,
   Clock,
   CalendarClock,
+  Download,
 } from 'lucide-react';
 import { Actor } from '@eventops/shared';
 import {
@@ -35,6 +36,8 @@ import { useToast } from '@/components/ui/Toast';
 import { formatTime } from '@/lib/format';
 import { VolunteerIdCard } from './volunteer-id-card';
 import { VolunteerImportModal } from './volunteer-import-modal';
+import { RegistrationPanel } from './registration-panel';
+import { buttonClass } from '@/components/ui/button-class';
 
 interface VolunteerData {
   id: string;
@@ -44,6 +47,7 @@ interface VolunteerData {
   phone: string | null;
   shirtSize: string | null;
   registrationStatus: string;
+  notes?: string | null;
   divisionId: string | null;
   division: { id: string; name: string; code: string } | null;
   shifts: Array<{
@@ -73,6 +77,8 @@ interface VolunteersClientProps {
   orgSlug: string;
   eventId: string;
   eventName?: string;
+  registration?: { open: boolean; note: string | null } | null;
+  canExport?: boolean;
 }
 
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
@@ -102,6 +108,8 @@ export function VolunteersClient({
   orgSlug,
   eventId,
   eventName = 'Event',
+  registration = null,
+  canExport = false,
 }: VolunteersClientProps) {
   const router = useRouter();
   const toast = useToast();
@@ -110,7 +118,8 @@ export function VolunteersClient({
   const [tab, setTab] = useState<'list' | 'shifts'>('list');
   const [search, setSearch] = useState('');
   const [divisionFilter, setDivisionFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const searchParams = useSearchParams();
+  const [statusFilter, setStatusFilter] = useState(searchParams.get('status') || 'all');
   const [presenceFilter, setPresenceFilter] = useState<'all' | 'in' | 'out'>('all');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -410,18 +419,27 @@ export function VolunteersClient({
         title="Volunteer"
         description="Pendaftaran, seleksi, penempatan divisi, dan shift kerja."
         actions={
-          canManage && (
+          (canManage || canExport) && (
             <>
               {tab === 'list' ? (
                 <>
+                  {canExport && volunteers.length > 0 && (
+                    <a href={`/api/v1/events/${eventId}/export?type=volunteers&orgSlug=${orgSlug}`} className={buttonClass('secondary', 'md')}>
+                      <Download className="w-4 h-4" /> Ekspor
+                    </a>
+                  )}
+                  {canManage && (
+                  <>
                   <Button icon={<FileSpreadsheet className="w-4 h-4" />} onClick={() => setImportOpen(true)}>
                     Impor CSV
                   </Button>
                   <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={openCreate}>
                     Tambah volunteer
                   </Button>
+                  </>
+                  )}
                 </>
-              ) : (
+              ) : canManage && (
                 <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={openShiftCreate} disabled={divisions.length === 0}>
                   Buat shift
                 </Button>
@@ -437,6 +455,10 @@ export function VolunteersClient({
         <StatCard label="Menunggu seleksi" value={stats.pending} tone={stats.pending > 0 ? 'warning' : 'neutral'} />
         <StatCard label="Sudah check-in" value={stats.checkedIn} />
       </MetricGrid>
+
+      {registration && (
+        <RegistrationPanel orgSlug={orgSlug} eventId={eventId} initialOpen={registration.open} initialNote={registration.note} />
+      )}
 
       <Tabs
         value={tab}
@@ -519,6 +541,9 @@ export function VolunteersClient({
                             <span className="font-mono">{v.code}</span>
                             {v.phone && <span> · {v.phone}</span>}
                           </p>
+                          {v.registrationStatus === 'PENDING' && v.notes && (
+                            <p className="mt-1 max-w-[320px] text-xs italic text-text-muted line-clamp-2" title={v.notes}>{v.notes}</p>
+                          )}
                         </td>
                         <td className="whitespace-nowrap text-text-muted">{v.division?.name || '—'}</td>
                         <td className="min-w-[160px]">{renderShift(v)}</td>
@@ -543,6 +568,9 @@ export function VolunteersClient({
                           {v.division?.name && <span> · {v.division.name}</span>}
                           {v.shirtSize && <span> · Kaos {v.shirtSize}</span>}
                         </p>
+                        {v.registrationStatus === 'PENDING' && v.notes && (
+                          <p className="mt-1 text-xs italic text-text-muted line-clamp-2">{v.notes}</p>
+                        )}
                       </div>
                       <StatusBadge status={v.registrationStatus} context="volunteer" />
                     </div>

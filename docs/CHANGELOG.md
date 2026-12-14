@@ -2,6 +2,28 @@
 
 Dokumentasi perubahan, penambahan dependensi, dan pencatatan keputusan per milestone sesuai aturan di `rules.md`.
 
+## [0.5.0] - 2026-12-14
+
+Pelengkapan fitur berdasarkan PRD dan perbandingan dengan sistem sejenis (manajemen event, volunteer, dan run-of-show). Tidak ada dependensi baru.
+
+### Modul baru
+- **Tugas** (`/tasks`): papan Belum mulai / Dikerjakan / Selesai per divisi, penanggung jawab dari anggota tim, tenggat (WIB), prioritas, penanda lewat tenggat, filter "Divisi saya / Ditugaskan ke saya". Ketua divisi dan panitia hanya mengubah tugas divisinya. Penanggung jawab mendapat notifikasi.
+- **Rundown** (`/rundown`): susunan acara per hari dengan lokasi, divisi PIC, catatan cue; kartu "Sekarang / Berikutnya"; tombol Mulai/Selesai/Lewati untuk manajer; cetak dan CSV. Bisa dilihat seluruh tim termasuk volunteer, talent, dan vendor.
+- **Anggaran** (`/budget`): pos pengeluaran/pemasukan, rencana vs realisasi per kategori dan divisi. Pesanan vendor, fee talent, dan nilai sponsor ikut terhitung otomatis (read-only).
+- **Insiden** (`/incidents`): catatan kejadian Hari H (medis, keamanan, teknis, kerumunan, barang hilang) dengan tingkat, lokasi, dan penanganan. Insiden tingkat tinggi langsung dinotifikasikan ke Owner/Admin dan ketua divisi.
+- **Laporan** (`/report`): ringkasan akhir event (tim, kehadiran, tugas, konsumsi, kebutuhan, keuangan, mitra, insiden) yang bisa dicetak/simpan PDF, **log aktivitas** dari audit log, dan **ekspor CSV** (volunteer, kehadiran, fee & sertifikat, tugas, insiden, anggaran, rundown). CSV aman dibuka di Excel (BOM UTF-8, netralisasi formula).
+- **Pendaftaran volunteer online**: tautan publik `/daftar/[eventId]` yang bisa dibuka/ditutup Event Manager dari halaman Volunteer, dengan pesan khusus. Pendaftar masuk berstatus "Menunggu seleksi"; dibatasi 10×/10 menit per IP dan honeypot anti-bot. Motivasi pendaftar tampil di daftar volunteer.
+- **Notifikasi dalam aplikasi**: lonceng di header (polling 60 detik) untuk kebutuhan baru/disetujui/ditolak/terpenuhi, komentar, tugas, insiden tinggi, dan pendaftar baru.
+
+### Modul yang dilengkapi
+- **Kebutuhan**: diskusi/komentar di detail kebutuhan; tautan notifikasi membuka detail langsung (`?open=`).
+- **Hari H**: mode **check-out** volunteer (`POST /api/v1/volunteers/checkout`) dan tab **Kru vendor** untuk mencatat kehadiran datang/pulang (`CrewAttendance`).
+- **Talent**: riwayat komunikasi dengan manajemen (WhatsApp, telepon, email, tatap muka).
+
+### Basis data
+- Migrasi `20261214063459_add_rundown_budget_incidents_tasks_registration`: tabel `rundown_items`, `budget_items`, `incidents`; kolom tugas (`description`, `priority`, `created_by`, `completed_at`, timestamps); `events.registration_open`, `events.registration_note`.
+- RBAC: resource baru `task`, `rundown`, `budget`, `incident`, `report` (lihat `packages/shared/src/rbac.ts`).
+
 ## [0.4.0] - 2026-12-13
 
 ### Mulai dari nol: tanpa EO dan event bawaan

@@ -21,9 +21,10 @@ export default async function VolunteersPage({ params }: VolunteersPageProps) {
   const rawShifts = await VolunteerService.getShifts(actor, params.eventId);
   const event = await prisma.event.findFirst({
     where: { id: params.eventId, organizationId: actor.organizationId },
-    select: { name: true },
+    select: { name: true, registrationOpen: true, registrationNote: true },
   });
 
+  const isManager = actor.orgRole === 'OWNER' || actor.orgRole === 'ADMIN' || actor.eventRole === 'EVENT_MANAGER';
   const volunteers = rawVolunteers.map((v) => ({
     id: v.id,
     code: v.code,
@@ -32,6 +33,7 @@ export default async function VolunteersPage({ params }: VolunteersPageProps) {
     phone: v.phone,
     shirtSize: v.shirtSize,
     registrationStatus: v.registrationStatus,
+    notes: v.notes,
     divisionId: v.divisionId,
     division: v.division ? { id: v.division.id, name: v.division.name, code: v.division.code } : null,
     shifts: v.shifts.map((s) => ({
@@ -73,6 +75,8 @@ export default async function VolunteersPage({ params }: VolunteersPageProps) {
       orgSlug={params.orgSlug}
       eventId={params.eventId}
       eventName={event?.name}
+      registration={isManager && event ? { open: event.registrationOpen, note: event.registrationNote } : null}
+      canExport={isManager || actor.eventRole === 'DIVISION_HEAD'}
     />
   );
 }

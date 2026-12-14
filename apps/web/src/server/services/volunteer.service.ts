@@ -246,6 +246,38 @@ export class VolunteerService {
     };
   }
 
+  /** Marks today's open check-in of a volunteer as finished (end of shift). */
+  public static async checkOutVolunteer(actor: Actor, eventId: string, volunteerCode: string) {
+    if (!RbacGuard.can(actor, 'write', 'checkin', { organizationId: actor.organizationId, eventId })) {
+      throw new Error('FORBIDDEN');
+    }
+    const vol = await prisma.volunteer.findFirst({
+      where: withOrgScope(actor.organizationId, { code: volunteerCode.trim().toUpperCase(), eventId, deletedAt: null }),
+      include: { division: { select: { name: true } }, shifts: { include: { shift: true }, orderBy: { checkedInAt: 'desc' } } },
+    });
+    if (!vol) throw new Error('NOT_FOUND');
+    const open = vol.shifts.find((s) => s.checkedInAt && !s.checkedOutAt);
+    if (!open) throw new Error('Volunteer belum check-in atau sudah check-out.');
+    const now = new Date();
+    await prisma.volunteerShift.update({ where: { id: open.id }, data: { checkedOutAt: now, status: 'COMPLETED' } });
+    await AuditLogger.log({
+      organizationId: actor.organizationId,
+      eventId,
+      actorId: actor.userId,
+      action: 'volunteer.checked_out',
+      entityType: 'Volunteer',
+      entityId: vol.id,
+      after: { code: vol.code, fullName: vol.fullName, shift: open.shift.name, checkedOutAt: now },
+    });
+    return {
+      volunteer: { id: vol.id, code: vol.code, fullName: vol.fullName, divisionName: vol.division?.name || null },
+      shiftName: open.shift.name,
+      checkedInAt: open.checkedInAt,
+      checkedOutAt: now,
+      message: `Check-out pukul ${formatTime(now)}.`,
+    };
+  }
+
   public static async createVolunteer(
     actor: Actor,
     eventId: string,

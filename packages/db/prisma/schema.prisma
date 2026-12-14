@@ -24,17 +24,17 @@ model User {
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
-  memberships       OrganizationMember[]
-  divisionMembers   DivisionMember[]
-  committeeMembers  CommitteeMember[]
-  volunteers        Volunteer[]
-  requestedReqs     Requisition[]            @relation("RequisitionRequestedBy")
-  approvedReqs      Requisition[]            @relation("RequisitionApprovedBy")
-  comments          Comment[]
-  notifications     Notification[]
-  files             File[]
-  assignedTasks     Task[]
-  headOfDivisions   Division[]               @relation("DivisionHead")
+  memberships      OrganizationMember[]
+  divisionMembers  DivisionMember[]
+  committeeMembers CommitteeMember[]
+  volunteers       Volunteer[]
+  requestedReqs    Requisition[]        @relation("RequisitionRequestedBy")
+  approvedReqs     Requisition[]        @relation("RequisitionApprovedBy")
+  comments         Comment[]
+  notifications    Notification[]
+  files            File[]
+  assignedTasks    Task[]
+  headOfDivisions  Division[]           @relation("DivisionHead")
 
   @@map("users")
 }
@@ -62,14 +62,14 @@ model Organization {
 }
 
 model OrganizationMember {
-  id             String       @id @default(uuid()) @db.Uuid
-  organizationId String       @map("organization_id") @db.Uuid
-  userId         String       @map("user_id") @db.Uuid
-  role           String       // OWNER, ADMIN, MEMBER
-  joinedAt       DateTime     @default(now()) @map("joined_at") @db.Timestamptz
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  role           String // OWNER, ADMIN, MEMBER
+  joinedAt       DateTime @default(now()) @map("joined_at") @db.Timestamptz
 
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([organizationId, userId])
   @@map("organization_members")
@@ -80,99 +80,106 @@ model OrganizationMember {
 // ----------------------------------------------------
 
 model Event {
-  id                String       @id @default(uuid()) @db.Uuid
-  organizationId    String       @map("organization_id") @db.Uuid
+  id                String    @id @default(uuid()) @db.Uuid
+  organizationId    String    @map("organization_id") @db.Uuid
   name              String
   slug              String
   description       String?
-  venueName         String?      @map("venue_name")
-  venueAddress      String?      @map("venue_address")
-  venueLat          Decimal?     @map("venue_lat") @db.Decimal(9, 6)
-  venueLng          Decimal?     @map("venue_lng") @db.Decimal(9, 6)
-  startsAt          DateTime     @map("starts_at") @db.Timestamptz
-  endsAt            DateTime     @map("ends_at") @db.Timestamptz
-  timezone          String       @default("Asia/Jakarta")
-  status            String       @default("DRAFT") // DRAFT, ACTIVE, ARCHIVED
-  currentPhase      String       @default("PRE_EVENT") @map("current_phase") // PRE_EVENT, DAY_OF, POST_EVENT, CLOSED
-  expectedAttendees Int?         @map("expected_attendees")
-  deletedAt         DateTime?    @map("deleted_at") @db.Timestamptz
-  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  venueName         String?   @map("venue_name")
+  venueAddress      String?   @map("venue_address")
+  venueLat          Decimal?  @map("venue_lat") @db.Decimal(9, 6)
+  venueLng          Decimal?  @map("venue_lng") @db.Decimal(9, 6)
+  startsAt          DateTime  @map("starts_at") @db.Timestamptz
+  endsAt            DateTime  @map("ends_at") @db.Timestamptz
+  timezone          String    @default("Asia/Jakarta")
+  status            String    @default("DRAFT") // DRAFT, ACTIVE, ARCHIVED
+  currentPhase      String    @default("PRE_EVENT") @map("current_phase") // PRE_EVENT, DAY_OF, POST_EVENT, CLOSED
+  expectedAttendees Int?      @map("expected_attendees")
+  registrationOpen  Boolean   @default(false) @map("registration_open")
+  registrationNote  String?   @map("registration_note")
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
-  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
-  phases            EventPhase[]
-  divisions         Division[]
-  committeeMembers  CommitteeMember[]
-  volunteers        Volunteer[]
-  shifts            Shift[]
-  inventoryItems    InventoryItem[]
-  printJobs         PrintJob[]
-  requisitions      Requisition[]
-  tasks             Task[]
-  vendorOrders      VendorOrder[]
-  vendorCrews       VendorCrew[]
-  talents           Talent[]
-  sponsors          Sponsor[]
-  consumptionSlots  ConsumptionSlot[]
-  benefits          Benefit[]
+  phases           EventPhase[]
+  divisions        Division[]
+  committeeMembers CommitteeMember[]
+  volunteers       Volunteer[]
+  shifts           Shift[]
+  inventoryItems   InventoryItem[]
+  printJobs        PrintJob[]
+  requisitions     Requisition[]
+  tasks            Task[]
+  vendorOrders     VendorOrder[]
+  vendorCrews      VendorCrew[]
+  talents          Talent[]
+  sponsors         Sponsor[]
+  consumptionSlots ConsumptionSlot[]
+  benefits         Benefit[]
+  rundownItems     RundownItem[]
+  budgetItems      BudgetItem[]
+  incidents        Incident[]
 
   @@unique([organizationId, slug])
   @@map("events")
 }
 
 model EventPhase {
-  id        String   @id @default(uuid()) @db.Uuid
-  eventId   String   @map("event_id") @db.Uuid
-  phase     String   // PRE_EVENT, DAY_OF, POST_EVENT
-  title     String
-  startsAt  DateTime @map("starts_at") @db.Timestamptz
-  endsAt    DateTime @map("ends_at") @db.Timestamptz
-  status    String   @default("PLANNED") // PLANNED, ACTIVE, DONE
+  id       String   @id @default(uuid()) @db.Uuid
+  eventId  String   @map("event_id") @db.Uuid
+  phase    String // PRE_EVENT, DAY_OF, POST_EVENT
+  title    String
+  startsAt DateTime @map("starts_at") @db.Timestamptz
+  endsAt   DateTime @map("ends_at") @db.Timestamptz
+  status   String   @default("PLANNED") // PLANNED, ACTIVE, DONE
 
-  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@map("event_phases")
 }
 
 model Division {
-  id             String       @id @default(uuid()) @db.Uuid
-  organizationId String       @map("organization_id") @db.Uuid
-  eventId        String       @map("event_id") @db.Uuid
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  eventId        String    @map("event_id") @db.Uuid
   name           String
   code           String
   description    String?
-  headUserId     String?      @map("head_user_id") @db.Uuid
-  sortOrder      Int          @default(0) @map("sort_order")
-  deletedAt      DateTime?    @map("deleted_at") @db.Timestamptz
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  headUserId     String?   @map("head_user_id") @db.Uuid
+  sortOrder      Int       @default(0) @map("sort_order")
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  event          Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  headUser       User?        @relation("DivisionHead", fields: [headUserId], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  event        Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  headUser     User?        @relation("DivisionHead", fields: [headUserId], references: [id])
 
-  members              DivisionMember[]
-  committeeMembers     CommitteeMember[]
-  volunteers           Volunteer[]
-  shifts               Shift[]
-  tasks                Task[]
-  vendorOrders         VendorOrder[]
-  requisitionsFrom     Requisition[]    @relation("RequisitionFromDivision")
-  requisitionsTo       Requisition[]    @relation("RequisitionToDivision")
+  members          DivisionMember[]
+  committeeMembers CommitteeMember[]
+  volunteers       Volunteer[]
+  shifts           Shift[]
+  tasks            Task[]
+  vendorOrders     VendorOrder[]
+  rundownItems     RundownItem[]
+  budgetItems      BudgetItem[]
+  requisitionsFrom Requisition[]     @relation("RequisitionFromDivision")
+  requisitionsTo   Requisition[]     @relation("RequisitionToDivision")
 
   @@unique([eventId, code])
   @@map("divisions")
 }
 
 model DivisionMember {
-  id         String   @id @default(uuid()) @db.Uuid
-  divisionId String   @map("division_id") @db.Uuid
-  userId     String   @map("user_id") @db.Uuid
-  role       String   @default("MEMBER") // HEAD, MEMBER
+  id         String @id @default(uuid()) @db.Uuid
+  divisionId String @map("division_id") @db.Uuid
+  userId     String @map("user_id") @db.Uuid
+  role       String @default("MEMBER") // HEAD, MEMBER
 
-  division   Division @relation(fields: [divisionId], references: [id], onDelete: Cascade)
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  division Division @relation(fields: [divisionId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([divisionId, userId])
   @@map("division_members")
@@ -183,28 +190,28 @@ model DivisionMember {
 // ----------------------------------------------------
 
 model CommitteeMember {
-  id                    String       @id @default(uuid()) @db.Uuid
-  organizationId        String       @map("organization_id") @db.Uuid
-  eventId               String       @map("event_id") @db.Uuid
-  userId                String?      @map("user_id") @db.Uuid
-  divisionId            String       @map("division_id") @db.Uuid
-  fullName              String       @map("full_name")
-  email                 String?
-  phone                 String?
-  nationalIdEncrypted   Bytes?       @map("national_id_encrypted")
-  position              String?
-  employmentType        String       @default("VOLUNTEER_COMMITTEE") @map("employment_type") // VOLUNTEER_COMMITTEE, PAID, CONTRACT
-  agreementStatus       String       @default("DRAFT") @map("agreement_status") // DRAFT, SIGNED, TERMINATED
-  joinedAt              DateTime?    @map("joined_at") @db.Date
-  confirmed             Boolean      @default(false)
-  deletedAt             DateTime?    @map("deleted_at") @db.Timestamptz
-  createdAt             DateTime     @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt             DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  id                  String    @id @default(uuid()) @db.Uuid
+  organizationId      String    @map("organization_id") @db.Uuid
+  eventId             String    @map("event_id") @db.Uuid
+  userId              String?   @map("user_id") @db.Uuid
+  divisionId          String    @map("division_id") @db.Uuid
+  fullName            String    @map("full_name")
+  email               String?
+  phone               String?
+  nationalIdEncrypted Bytes?    @map("national_id_encrypted")
+  position            String?
+  employmentType      String    @default("VOLUNTEER_COMMITTEE") @map("employment_type") // VOLUNTEER_COMMITTEE, PAID, CONTRACT
+  agreementStatus     String    @default("DRAFT") @map("agreement_status") // DRAFT, SIGNED, TERMINATED
+  joinedAt            DateTime? @map("joined_at") @db.Date
+  confirmed           Boolean   @default(false)
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
-  organization          Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  event                 Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  user                  User?        @relation(fields: [userId], references: [id])
-  division              Division     @relation(fields: [divisionId], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  event        Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id])
+  division     Division     @relation(fields: [divisionId], references: [id])
 
   @@index([eventId, divisionId])
   @@index([userId])
@@ -212,31 +219,31 @@ model CommitteeMember {
 }
 
 model Volunteer {
-  id                    String       @id @default(uuid()) @db.Uuid
-  organizationId        String       @map("organization_id") @db.Uuid
-  eventId               String       @map("event_id") @db.Uuid
-  userId                String?      @map("user_id") @db.Uuid
-  code                  String
-  fullName              String       @map("full_name")
-  email                 String?
-  phone                 String?
-  nationalIdEncrypted   Bytes?       @map("national_id_encrypted")
-  shirtSize             String?      @map("shirt_size") // XS, S, M, L, XL, XXL, XXXL
-  divisionId            String?      @map("division_id") @db.Uuid
-  registrationStatus    String       @default("PENDING") @map("registration_status") // PENDING, APPROVED, REJECTED, WITHDRAWN
-  reviewedBy            String?      @map("reviewed_by") @db.Uuid
-  reviewedAt            DateTime?    @map("reviewed_at") @db.Timestamptz
-  notes                 String?
-  deletedAt             DateTime?    @map("deleted_at") @db.Timestamptz
-  createdAt             DateTime     @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt             DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  id                  String    @id @default(uuid()) @db.Uuid
+  organizationId      String    @map("organization_id") @db.Uuid
+  eventId             String    @map("event_id") @db.Uuid
+  userId              String?   @map("user_id") @db.Uuid
+  code                String
+  fullName            String    @map("full_name")
+  email               String?
+  phone               String?
+  nationalIdEncrypted Bytes?    @map("national_id_encrypted")
+  shirtSize           String?   @map("shirt_size") // XS, S, M, L, XL, XXL, XXXL
+  divisionId          String?   @map("division_id") @db.Uuid
+  registrationStatus  String    @default("PENDING") @map("registration_status") // PENDING, APPROVED, REJECTED, WITHDRAWN
+  reviewedBy          String?   @map("reviewed_by") @db.Uuid
+  reviewedAt          DateTime? @map("reviewed_at") @db.Timestamptz
+  notes               String?
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
-  organization          Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  event                 Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  user                  User?        @relation(fields: [userId], references: [id])
-  division              Division?    @relation(fields: [divisionId], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  event        Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id])
+  division     Division?    @relation(fields: [divisionId], references: [id])
 
-  shifts                VolunteerShift[]
+  shifts VolunteerShift[]
 
   @@unique([eventId, code])
   @@index([eventId, registrationStatus])
@@ -252,8 +259,8 @@ model Shift {
   endsAt     DateTime @map("ends_at") @db.Timestamptz
   capacity   Int?
 
-  event      Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  division   Division @relation(fields: [divisionId], references: [id], onDelete: Cascade)
+  event    Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  division Division @relation(fields: [divisionId], references: [id], onDelete: Cascade)
 
   volunteerShifts VolunteerShift[]
   crewAttendances CrewAttendance[]
@@ -270,8 +277,8 @@ model VolunteerShift {
   checkedOutAt DateTime? @map("checked_out_at") @db.Timestamptz
   checkedInBy  String?   @map("checked_in_by") @db.Uuid
 
-  volunteer    Volunteer @relation(fields: [volunteerId], references: [id], onDelete: Cascade)
-  shift        Shift     @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  volunteer Volunteer @relation(fields: [volunteerId], references: [id], onDelete: Cascade)
+  shift     Shift     @relation(fields: [shiftId], references: [id], onDelete: Cascade)
 
   @@unique([volunteerId, shiftId])
   @@map("volunteer_shifts")
@@ -282,16 +289,16 @@ model VolunteerShift {
 // ----------------------------------------------------
 
 model InventoryItem {
-  id          String   @id @default(uuid()) @db.Uuid
-  eventId     String   @map("event_id") @db.Uuid
-  category    String   // SHIRT, ID_CARD, LANYARD, WRISTBAND, CERTIFICATE, OTHER
+  id          String  @id @default(uuid()) @db.Uuid
+  eventId     String  @map("event_id") @db.Uuid
+  category    String // SHIRT, ID_CARD, LANYARD, WRISTBAND, CERTIFICATE, OTHER
   variant     String?
   name        String
-  totalStock  Int      @map("total_stock")
-  reserved    Int      @default(0)
-  distributed Int      @default(0)
+  totalStock  Int     @map("total_stock")
+  reserved    Int     @default(0)
+  distributed Int     @default(0)
 
-  event       Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   distributions InventoryDistribution[]
 
@@ -299,30 +306,30 @@ model InventoryItem {
 }
 
 model InventoryDistribution {
-  id              String        @id @default(uuid()) @db.Uuid
-  inventoryItemId String        @map("inventory_item_id") @db.Uuid
-  recipientType   String        @map("recipient_type") // VOLUNTEER, COMMITTEE, VENDOR_CREW, TALENT, SPONSOR
-  recipientId     String        @map("recipient_id") @db.Uuid
+  id              String    @id @default(uuid()) @db.Uuid
+  inventoryItemId String    @map("inventory_item_id") @db.Uuid
+  recipientType   String    @map("recipient_type") // VOLUNTEER, COMMITTEE, VENDOR_CREW, TALENT, SPONSOR
+  recipientId     String    @map("recipient_id") @db.Uuid
   quantity        Int
-  status          String        @default("PENDING") // PENDING, TAKEN, CANCELLED
-  takenAt         DateTime?     @map("taken_at") @db.Timestamptz
-  handedBy        String?       @map("handed_by") @db.Uuid
-  clientOpId      String?       @unique @map("client_op_id") @db.Uuid
+  status          String    @default("PENDING") // PENDING, TAKEN, CANCELLED
+  takenAt         DateTime? @map("taken_at") @db.Timestamptz
+  handedBy        String?   @map("handed_by") @db.Uuid
+  clientOpId      String?   @unique @map("client_op_id") @db.Uuid
 
-  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
 
   @@map("inventory_distributions")
 }
 
 model PrintJob {
-  id         String    @id @default(uuid()) @db.Uuid
-  eventId    String    @map("event_id") @db.Uuid
-  type       String    // ID_CARD, CERTIFICATE, LABEL
-  status     String    @default("QUEUED") // QUEUED, PRINTED, FAILED
-  targetIds  String[]  @map("target_ids")
-  printedAt  DateTime? @map("printed_at") @db.Timestamptz
+  id        String    @id @default(uuid()) @db.Uuid
+  eventId   String    @map("event_id") @db.Uuid
+  type      String // ID_CARD, CERTIFICATE, LABEL
+  status    String    @default("QUEUED") // QUEUED, PRINTED, FAILED
+  targetIds String[]  @map("target_ids")
+  printedAt DateTime? @map("printed_at") @db.Timestamptz
 
-  event      Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@map("print_jobs")
 }
@@ -332,34 +339,34 @@ model PrintJob {
 // ----------------------------------------------------
 
 model Requisition {
-  id             String       @id @default(uuid()) @db.Uuid
-  organizationId String       @map("organization_id") @db.Uuid
-  eventId        String       @map("event_id") @db.Uuid
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  eventId        String    @map("event_id") @db.Uuid
   code           String
   title          String
   description    String?
-  fromDivisionId String       @map("from_division_id") @db.Uuid
-  toDivisionId   String       @map("to_division_id") @db.Uuid
-  priority       String       @default("MEDIUM") // LOW, MEDIUM, HIGH, URGENT
-  neededBy       DateTime?    @map("needed_by") @db.Timestamptz
-  status         String       @default("DRAFT") // DRAFT, SUBMITTED, APPROVED, REJECTED, IN_PROGRESS, FULFILLED, CLOSED
-  requestedBy    String       @map("requested_by") @db.Uuid
-  approvedBy     String?      @map("approved_by") @db.Uuid
-  version        Int          @default(1)
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  fromDivisionId String    @map("from_division_id") @db.Uuid
+  toDivisionId   String    @map("to_division_id") @db.Uuid
+  priority       String    @default("MEDIUM") // LOW, MEDIUM, HIGH, URGENT
+  neededBy       DateTime? @map("needed_by") @db.Timestamptz
+  status         String    @default("DRAFT") // DRAFT, SUBMITTED, APPROVED, REJECTED, IN_PROGRESS, FULFILLED, CLOSED
+  requestedBy    String    @map("requested_by") @db.Uuid
+  approvedBy     String?   @map("approved_by") @db.Uuid
+  version        Int       @default(1)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  event          Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  fromDivision   Division     @relation("RequisitionFromDivision", fields: [fromDivisionId], references: [id])
-  toDivision     Division     @relation("RequisitionToDivision", fields: [toDivisionId], references: [id])
-  requester      User         @relation("RequisitionRequestedBy", fields: [requestedBy], references: [id])
-  approver       User?        @relation("RequisitionApprovedBy", fields: [approvedBy], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  event        Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  fromDivision Division     @relation("RequisitionFromDivision", fields: [fromDivisionId], references: [id])
+  toDivision   Division     @relation("RequisitionToDivision", fields: [toDivisionId], references: [id])
+  requester    User         @relation("RequisitionRequestedBy", fields: [requestedBy], references: [id])
+  approver     User?        @relation("RequisitionApprovedBy", fields: [approvedBy], references: [id])
 
-  items          RequisitionItem[]
-  events         RequisitionEvent[]
-  tasks          Task[]
-  vendorOrders   VendorOrder[]
+  items        RequisitionItem[]
+  events       RequisitionEvent[]
+  tasks        Task[]
+  vendorOrders VendorOrder[]
 
   @@unique([eventId, code])
   @@index([toDivisionId, status])
@@ -369,63 +376,69 @@ model Requisition {
 }
 
 model RequisitionItem {
-  id            String      @id @default(uuid()) @db.Uuid
-  requisitionId String      @map("requisition_id") @db.Uuid
+  id            String  @id @default(uuid()) @db.Uuid
+  requisitionId String  @map("requisition_id") @db.Uuid
   name          String
-  quantity      Decimal     @db.Decimal(12, 2)
+  quantity      Decimal @db.Decimal(12, 2)
   unit          String
   notes         String?
 
-  requisition   Requisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
+  requisition Requisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
 
   @@map("requisition_items")
 }
 
 model RequisitionEvent {
-  id            String      @id @default(uuid()) @db.Uuid
-  requisitionId String      @map("requisition_id") @db.Uuid
-  fromStatus    String?     @map("from_status")
-  toStatus      String      @map("to_status")
-  actorId       String      @map("actor_id") @db.Uuid
+  id            String   @id @default(uuid()) @db.Uuid
+  requisitionId String   @map("requisition_id") @db.Uuid
+  fromStatus    String?  @map("from_status")
+  toStatus      String   @map("to_status")
+  actorId       String   @map("actor_id") @db.Uuid
   reason        String?
-  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
 
-  requisition   Requisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
+  requisition Requisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
 
   @@map("requisition_events")
 }
 
 model Comment {
-  id             String       @id @default(uuid()) @db.Uuid
-  organizationId String       @map("organization_id") @db.Uuid
-  entityType     String       @map("entity_type")
-  entityId       String       @map("entity_id") @db.Uuid
-  authorId       String       @map("author_id") @db.Uuid
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  entityType     String    @map("entity_type")
+  entityId       String    @map("entity_id") @db.Uuid
+  authorId       String    @map("author_id") @db.Uuid
   body           String
-  mentions       String[]     @default([])
-  deletedAt      DateTime?    @map("deleted_at") @db.Timestamptz
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  mentions       String[]  @default([])
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
 
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  author         User         @relation(fields: [authorId], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  author       User         @relation(fields: [authorId], references: [id])
 
   @@map("comments")
 }
 
 model Task {
-  id            String       @id @default(uuid()) @db.Uuid
-  eventId       String       @map("event_id") @db.Uuid
-  divisionId    String       @map("division_id") @db.Uuid
+  id            String    @id @default(uuid()) @db.Uuid
+  eventId       String    @map("event_id") @db.Uuid
+  divisionId    String    @map("division_id") @db.Uuid
   title         String
-  assigneeId    String?      @map("assignee_id") @db.Uuid
-  dueAt         DateTime?    @map("due_at") @db.Timestamptz
-  status        String       @default("TODO") // TODO, IN_PROGRESS, DONE
-  requisitionId String?      @map("requisition_id") @db.Uuid
+  assigneeId    String?   @map("assignee_id") @db.Uuid
+  dueAt         DateTime? @map("due_at") @db.Timestamptz
+  status        String    @default("TODO") // TODO, IN_PROGRESS, DONE
+  requisitionId String?   @map("requisition_id") @db.Uuid
+  description   String?
+  priority      String    @default("MEDIUM") // LOW, MEDIUM, HIGH
+  createdBy     String?   @map("created_by") @db.Uuid
+  completedAt   DateTime? @map("completed_at") @db.Timestamptz
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
-  event         Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  division      Division     @relation(fields: [divisionId], references: [id], onDelete: Cascade)
-  assignee      User?        @relation(fields: [assigneeId], references: [id])
-  requisition   Requisition? @relation(fields: [requisitionId], references: [id])
+  event       Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  division    Division     @relation(fields: [divisionId], references: [id], onDelete: Cascade)
+  assignee    User?        @relation(fields: [assigneeId], references: [id])
+  requisition Requisition? @relation(fields: [requisitionId], references: [id])
 
   @@map("tasks")
 }
@@ -435,73 +448,73 @@ model Task {
 // ----------------------------------------------------
 
 model Vendor {
-  id             String       @id @default(uuid()) @db.Uuid
-  organizationId String       @map("organization_id") @db.Uuid
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
   name           String
-  category       String       // CATERING, SOUND, DECORATION, EQUIPMENT, SECURITY, OTHER
-  contactName    String       @map("contact_name")
-  contactPhone   String?      @map("contact_phone")
-  contactEmail   String?      @map("contact_email")
-  deletedAt      DateTime?    @map("deleted_at") @db.Timestamptz
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  category       String // CATERING, SOUND, DECORATION, EQUIPMENT, SECURITY, OTHER
+  contactName    String    @map("contact_name")
+  contactPhone   String?   @map("contact_phone")
+  contactEmail   String?   @map("contact_email")
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
-  orders         VendorOrder[]
-  crews          VendorCrew[]
+  orders VendorOrder[]
+  crews  VendorCrew[]
 
   @@map("vendors")
 }
 
 model VendorOrder {
-  id            String       @id @default(uuid()) @db.Uuid
-  eventId       String       @map("event_id") @db.Uuid
-  vendorId      String       @map("vendor_id") @db.Uuid
-  requisitionId String?      @map("requisition_id") @db.Uuid
-  divisionId    String       @map("division_id") @db.Uuid
+  id            String    @id @default(uuid()) @db.Uuid
+  eventId       String    @map("event_id") @db.Uuid
+  vendorId      String    @map("vendor_id") @db.Uuid
+  requisitionId String?   @map("requisition_id") @db.Uuid
+  divisionId    String    @map("division_id") @db.Uuid
   description   String
-  amount        BigInt       // In Rupiah
-  status        String       @default("DRAFT") // DRAFT, CONFIRMED, DELIVERED, PAID, CANCELLED
-  dueAt         DateTime?    @map("due_at") @db.Timestamptz
-  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  amount        BigInt // In Rupiah
+  status        String    @default("DRAFT") // DRAFT, CONFIRMED, DELIVERED, PAID, CANCELLED
+  dueAt         DateTime? @map("due_at") @db.Timestamptz
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
 
-  event         Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  vendor        Vendor       @relation(fields: [vendorId], references: [id], onDelete: Cascade)
-  requisition   Requisition? @relation(fields: [requisitionId], references: [id])
-  division      Division     @relation(fields: [divisionId], references: [id])
+  event       Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  vendor      Vendor       @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  requisition Requisition? @relation(fields: [requisitionId], references: [id])
+  division    Division     @relation(fields: [divisionId], references: [id])
 
   @@map("vendor_orders")
 }
 
 model VendorCrew {
-  id                  String           @id @default(uuid()) @db.Uuid
-  eventId             String           @map("event_id") @db.Uuid
-  vendorId            String           @map("vendor_id") @db.Uuid
-  fullName            String           @map("full_name")
+  id                  String  @id @default(uuid()) @db.Uuid
+  eventId             String  @map("event_id") @db.Uuid
+  vendorId            String  @map("vendor_id") @db.Uuid
+  fullName            String  @map("full_name")
   role                String
   phone               String?
-  nationalIdEncrypted Bytes?           @map("national_id_encrypted")
-  shirtSize           String?          @map("shirt_size")
-  status              String           @default("ACTIVE") // ACTIVE, REMOVED
+  nationalIdEncrypted Bytes?  @map("national_id_encrypted")
+  shirtSize           String? @map("shirt_size")
+  status              String  @default("ACTIVE") // ACTIVE, REMOVED
 
-  event               Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  vendor              Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  event  Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
 
-  attendances         CrewAttendance[]
+  attendances CrewAttendance[]
 
   @@map("vendor_crew")
 }
 
 model CrewAttendance {
-  id           String     @id @default(uuid()) @db.Uuid
-  vendorCrewId String     @map("vendor_crew_id") @db.Uuid
-  shiftId      String?    @map("shift_id") @db.Uuid
-  checkedInAt  DateTime?  @map("checked_in_at") @db.Timestamptz
-  checkedOutAt DateTime?  @map("checked_out_at") @db.Timestamptz
+  id           String    @id @default(uuid()) @db.Uuid
+  vendorCrewId String    @map("vendor_crew_id") @db.Uuid
+  shiftId      String?   @map("shift_id") @db.Uuid
+  checkedInAt  DateTime? @map("checked_in_at") @db.Timestamptz
+  checkedOutAt DateTime? @map("checked_out_at") @db.Timestamptz
 
-  vendorCrew   VendorCrew @relation(fields: [vendorCrewId], references: [id], onDelete: Cascade)
-  shift        Shift?     @relation(fields: [shiftId], references: [id])
+  vendorCrew VendorCrew @relation(fields: [vendorCrewId], references: [id], onDelete: Cascade)
+  shift      Shift?     @relation(fields: [shiftId], references: [id])
 
   @@map("crew_attendance")
 }
@@ -511,21 +524,21 @@ model CrewAttendance {
 // ----------------------------------------------------
 
 model Talent {
-  id                String       @id @default(uuid()) @db.Uuid
-  eventId           String       @map("event_id") @db.Uuid
+  id                String  @id @default(uuid()) @db.Uuid
+  eventId           String  @map("event_id") @db.Uuid
   name              String
   category          String
-  managementName    String?      @map("management_name")
-  managementContact String?      @map("management_contact")
-  managementEmail   String?      @map("management_email")
-  riderNotes        String?      @map("rider_notes")
+  managementName    String? @map("management_name")
+  managementContact String? @map("management_contact")
+  managementEmail   String? @map("management_email")
+  riderNotes        String? @map("rider_notes")
   fee               BigInt?
-  contractStatus    String       @default("DRAFT") @map("contract_status") // DRAFT, SIGNED, CANCELLED
+  contractStatus    String  @default("DRAFT") @map("contract_status") // DRAFT, SIGNED, CANCELLED
 
-  event             Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
-  shows             TalentShow[]
-  communications    TalentCommunication[]
+  shows          TalentShow[]
+  communications TalentCommunication[]
 
   @@map("talents")
 }
@@ -538,7 +551,7 @@ model TalentShow {
   endsAt    DateTime @map("ends_at") @db.Timestamptz
   status    String   @default("SCHEDULED") // SCHEDULED, SOUNDCHECK, PERFORMED, CANCELLED
 
-  talent    Talent   @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  talent Talent @relation(fields: [talentId], references: [id], onDelete: Cascade)
 
   @@map("talent_shows")
 }
@@ -546,12 +559,12 @@ model TalentShow {
 model TalentCommunication {
   id         String   @id @default(uuid()) @db.Uuid
   talentId   String   @map("talent_id") @db.Uuid
-  channel    String   // EMAIL, PHONE, WHATSAPP, IN_PERSON
+  channel    String // EMAIL, PHONE, WHATSAPP, IN_PERSON
   summary    String
   occurredAt DateTime @map("occurred_at") @db.Timestamptz
   loggedBy   String   @map("logged_by") @db.Uuid
 
-  talent     Talent   @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  talent Talent @relation(fields: [talentId], references: [id], onDelete: Cascade)
 
   @@map("talent_communications")
 }
@@ -561,20 +574,20 @@ model TalentCommunication {
 // ----------------------------------------------------
 
 model Sponsor {
-  id            String               @id @default(uuid()) @db.Uuid
-  eventId       String               @map("event_id") @db.Uuid
-  companyName   String               @map("company_name")
-  packageName   String               @map("package_name")
-  packageValue  BigInt               @map("package_value")
-  paymentStatus String               @default("UNPAID") @map("payment_status") // UNPAID, PARTIAL, PAID
-  amountPaid    BigInt               @default(0) @map("amount_paid")
-  repName       String?              @map("rep_name")
-  repEmail      String?              @map("rep_email")
-  repUserId     String?              @map("rep_user_id") @db.Uuid
+  id            String  @id @default(uuid()) @db.Uuid
+  eventId       String  @map("event_id") @db.Uuid
+  companyName   String  @map("company_name")
+  packageName   String  @map("package_name")
+  packageValue  BigInt  @map("package_value")
+  paymentStatus String  @default("UNPAID") @map("payment_status") // UNPAID, PARTIAL, PAID
+  amountPaid    BigInt  @default(0) @map("amount_paid")
+  repName       String? @map("rep_name")
+  repEmail      String? @map("rep_email")
+  repUserId     String? @map("rep_user_id") @db.Uuid
 
-  event         Event                @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
-  deliverables  SponsorDeliverable[]
+  deliverables SponsorDeliverable[]
 
   @@map("sponsors")
 }
@@ -587,7 +600,7 @@ model SponsorDeliverable {
   deliveredAt DateTime? @map("delivered_at") @db.Timestamptz
   assetFileId String?   @map("asset_file_id") @db.Uuid
 
-  sponsor     Sponsor   @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  sponsor Sponsor @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
 
   @@map("sponsor_deliverables")
 }
@@ -599,7 +612,7 @@ model SponsorDeliverable {
 model ConsumptionSlot {
   id               String   @id @default(uuid()) @db.Uuid
   eventId          String   @map("event_id") @db.Uuid
-  kind             String   // BREAKFAST, LUNCH, DINNER, DRINK, SNACK
+  kind             String // BREAKFAST, LUNCH, DINNER, DRINK, SNACK
   label            String
   startsAt         DateTime @map("starts_at") @db.Timestamptz
   endsAt           DateTime @map("ends_at") @db.Timestamptz
@@ -607,24 +620,24 @@ model ConsumptionSlot {
   servedCount      Int      @default(0) @map("served_count")
   status           String   @default("OPEN") // OPEN, CLOSED
 
-  event            Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
-  distributions    ConsumptionDistribution[]
+  distributions ConsumptionDistribution[]
 
   @@map("consumption_slots")
 }
 
 model ConsumptionDistribution {
-  id            String          @id @default(uuid()) @db.Uuid
-  slotId        String          @map("slot_id") @db.Uuid
-  recipientType String          @map("recipient_type") // VOLUNTEER, COMMITTEE, VENDOR_CREW, TALENT, SPONSOR
-  recipientId   String          @map("recipient_id") @db.Uuid
-  quantity      Int             @default(1)
-  distributedAt DateTime        @default(now()) @map("distributed_at") @db.Timestamptz
-  distributedBy String          @map("distributed_by") @db.Uuid
-  clientOpId    String?         @unique @map("client_op_id") @db.Uuid
+  id            String   @id @default(uuid()) @db.Uuid
+  slotId        String   @map("slot_id") @db.Uuid
+  recipientType String   @map("recipient_type") // VOLUNTEER, COMMITTEE, VENDOR_CREW, TALENT, SPONSOR
+  recipientId   String   @map("recipient_id") @db.Uuid
+  quantity      Int      @default(1)
+  distributedAt DateTime @default(now()) @map("distributed_at") @db.Timestamptz
+  distributedBy String   @map("distributed_by") @db.Uuid
+  clientOpId    String?  @unique @map("client_op_id") @db.Uuid
 
-  slot          ConsumptionSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  slot ConsumptionSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
 
   @@unique([slotId, recipientType, recipientId])
   @@map("consumption_distributions")
@@ -635,20 +648,20 @@ model ConsumptionDistribution {
 // ----------------------------------------------------
 
 model Benefit {
-  id                String         @id @default(uuid()) @db.Uuid
-  eventId           String         @map("event_id") @db.Uuid
-  recipientType     String         @map("recipient_type") // VOLUNTEER, COMMITTEE, TALENT, VENDOR_CREW
-  recipientId       String         @map("recipient_id") @db.Uuid
-  kind              String         // FEE, CERTIFICATE
-  amount            BigInt?        // For FEE
-  status            String         // FEE: UNPAID, PROCESSING, PAID. CERTIFICATE: NOT_PRINTED, PRINTED, DELIVERED
-  paidAt            DateTime?      @map("paid_at") @db.Timestamptz
-  proofFileId       String?        @map("proof_file_id") @db.Uuid
-  certificateNumber String?        @map("certificate_number")
+  id                String    @id @default(uuid()) @db.Uuid
+  eventId           String    @map("event_id") @db.Uuid
+  recipientType     String    @map("recipient_type") // VOLUNTEER, COMMITTEE, TALENT, VENDOR_CREW
+  recipientId       String    @map("recipient_id") @db.Uuid
+  kind              String // FEE, CERTIFICATE
+  amount            BigInt? // For FEE
+  status            String // FEE: UNPAID, PROCESSING, PAID. CERTIFICATE: NOT_PRINTED, PRINTED, DELIVERED
+  paidAt            DateTime? @map("paid_at") @db.Timestamptz
+  proofFileId       String?   @map("proof_file_id") @db.Uuid
+  certificateNumber String?   @map("certificate_number")
 
-  event             Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
-  events            BenefitEvent[]
+  events BenefitEvent[]
 
   @@unique([eventId, recipientType, recipientId, kind])
   @@map("benefits")
@@ -663,7 +676,7 @@ model BenefitEvent {
   note       String?
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
 
-  benefit    Benefit  @relation(fields: [benefitId], references: [id], onDelete: Cascade)
+  benefit Benefit @relation(fields: [benefitId], references: [id], onDelete: Cascade)
 
   @@map("benefit_events")
 }
@@ -673,31 +686,31 @@ model BenefitEvent {
 // ----------------------------------------------------
 
 model File {
-  id             String       @id @default(uuid()) @db.Uuid
-  organizationId String       @map("organization_id") @db.Uuid
-  storageKey     String       @unique @map("storage_key")
-  originalName   String       @map("original_name")
-  mimeType       String       @map("mime_type")
-  sizeBytes      BigInt       @map("size_bytes")
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  storageKey     String   @unique @map("storage_key")
+  originalName   String   @map("original_name")
+  mimeType       String   @map("mime_type")
+  sizeBytes      BigInt   @map("size_bytes")
   sha256         String
-  uploadedBy     String       @map("uploaded_by") @db.Uuid
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  uploadedBy     String   @map("uploaded_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
 
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  uploader       User         @relation(fields: [uploadedBy], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  uploader     User         @relation(fields: [uploadedBy], references: [id])
 
-  links          FileLink[]
+  links FileLink[]
 
   @@map("files")
 }
 
 model FileLink {
-  id         String   @id @default(uuid()) @db.Uuid
-  fileId     String   @map("file_id") @db.Uuid
-  entityType String   @map("entity_type")
-  entityId   String   @map("entity_id") @db.Uuid
+  id         String @id @default(uuid()) @db.Uuid
+  fileId     String @map("file_id") @db.Uuid
+  entityType String @map("entity_type")
+  entityId   String @map("entity_id") @db.Uuid
 
-  file       File     @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  file File @relation(fields: [fileId], references: [id], onDelete: Cascade)
 
   @@unique([fileId, entityType, entityId])
   @@map("file_links")
@@ -708,18 +721,18 @@ model FileLink {
 // ----------------------------------------------------
 
 model AuditLog {
-  id             BigInt    @id @default(autoincrement())
-  organizationId String    @map("organization_id") @db.Uuid
-  eventId        String?   @map("event_id") @db.Uuid
-  actorId        String?   @map("actor_id") @db.Uuid
+  id             BigInt   @id @default(autoincrement())
+  organizationId String   @map("organization_id") @db.Uuid
+  eventId        String?  @map("event_id") @db.Uuid
+  actorId        String?  @map("actor_id") @db.Uuid
   action         String
-  entityType     String    @map("entity_type")
-  entityId       String    @map("entity_id") @db.Uuid
+  entityType     String   @map("entity_type")
+  entityId       String   @map("entity_id") @db.Uuid
   before         Json?
   after          Json?
   ip             String?
-  userAgent      String?   @map("user_agent")
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  userAgent      String?  @map("user_agent")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   @@index([organizationId, createdAt(sort: Desc)])
   @@index([entityType, entityId])
@@ -736,7 +749,70 @@ model Notification {
   readAt    DateTime? @map("read_at") @db.Timestamptz
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
 
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("notifications")
+}
+
+/// Run of show: the minute-by-minute programme of the event day(s).
+model RundownItem {
+  id         String   @id @default(uuid()) @db.Uuid
+  eventId    String   @map("event_id") @db.Uuid
+  startsAt   DateTime @map("starts_at") @db.Timestamptz
+  endsAt     DateTime @map("ends_at") @db.Timestamptz
+  title      String
+  location   String?
+  divisionId String?  @map("division_id") @db.Uuid // PIC division
+  notes      String?
+  status     String   @default("PLANNED") // PLANNED, RUNNING, DONE, SKIPPED
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  event    Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  division Division? @relation(fields: [divisionId], references: [id], onDelete: SetNull)
+
+  @@index([eventId, startsAt])
+  @@map("rundown_items")
+}
+
+/// Budget line: planned vs actual, per division. Vendor orders and sponsor payments are shown alongside.
+model BudgetItem {
+  id            String   @id @default(uuid()) @db.Uuid
+  eventId       String   @map("event_id") @db.Uuid
+  divisionId    String?  @map("division_id") @db.Uuid
+  type          String // EXPENSE, INCOME
+  category      String
+  description   String
+  plannedAmount BigInt   @map("planned_amount")
+  actualAmount  BigInt   @default(0) @map("actual_amount")
+  notes         String?
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  event    Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  division Division? @relation(fields: [divisionId], references: [id], onDelete: SetNull)
+
+  @@index([eventId])
+  @@map("budget_items")
+}
+
+/// Day-of incident log (medical, security, technical, lost & found ...).
+model Incident {
+  id          String    @id @default(uuid()) @db.Uuid
+  eventId     String    @map("event_id") @db.Uuid
+  title       String
+  description String?
+  category    String // MEDICAL, SECURITY, TECHNICAL, CROWD, LOST_FOUND, OTHER
+  severity    String    @default("MEDIUM") // LOW, MEDIUM, HIGH
+  location    String?
+  status      String    @default("OPEN") // OPEN, RESOLVED
+  resolution  String?
+  reportedBy  String    @map("reported_by") @db.Uuid
+  resolvedBy  String?   @map("resolved_by") @db.Uuid
+  resolvedAt  DateTime? @map("resolved_at") @db.Timestamptz
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, status])
+  @@map("incidents")
 }

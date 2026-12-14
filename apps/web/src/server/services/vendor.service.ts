@@ -28,7 +28,10 @@ export class VendorService {
       }),
       include: {
         orders: { where: { eventId } },
-        crews: { where: { eventId, status: 'ACTIVE' } },
+        crews: {
+          where: { eventId, status: 'ACTIVE' },
+          include: { attendances: { orderBy: { checkedInAt: 'desc' }, take: 1 } },
+        },
       },
       orderBy: { name: 'asc' },
     });
@@ -184,6 +187,37 @@ export class VendorService {
       after: { status, description: order.description },
     });
     return { ...updated, amount: Number(updated.amount) };
+  }
+
+  /** Day-of attendance for vendor crew: check in, or check out the open record. */
+  public static async recordCrewAttendance(actor: Actor, eventId: string, crewId: string, direction: 'IN' | 'OUT') {
+    if (!RbacGuard.can(actor, 'write', 'checkin', { organizationId: actor.organizationId, eventId })) {
+      throw new Error('FORBIDDEN');
+    }
+    const crew = await prisma.vendorCrew.findFirst({
+      where: { id: crewId, eventId, status: 'ACTIVE', vendor: { organizationId: actor.organizationId } },
+      include: { vendor: { select: { name: true } }, attendances: { where: { checkedOutAt: null, checkedInAt: { not: null } } } },
+    });
+    if (!crew) throw new Error('NOT_FOUND');
+    const now = new Date();
+    const open = crew.attendances[0];
+    if (direction === 'IN') {
+      if (open) throw new Error(`${crew.fullName} sudah tercatat hadir.`);
+      await prisma.crewAttendance.create({ data: { vendorCrewId: crew.id, checkedInAt: now } });
+    } else {
+      if (!open) throw new Error(`${crew.fullName} belum check-in.`);
+      await prisma.crewAttendance.update({ where: { id: open.id }, data: { checkedOutAt: now } });
+    }
+    await AuditLogger.log({
+      organizationId: actor.organizationId,
+      eventId,
+      actorId: actor.userId,
+      action: direction === 'IN' ? 'vendor_crew.checked_in' : 'vendor_crew.checked_out',
+      entityType: 'VendorCrew',
+      entityId: crew.id,
+      after: { fullName: crew.fullName, vendor: crew.vendor.name, at: now },
+    });
+    return { id: crew.id, fullName: crew.fullName, direction, at: now };
   }
 
   public static async deleteVendor(actor: Actor, vendorId: string) {

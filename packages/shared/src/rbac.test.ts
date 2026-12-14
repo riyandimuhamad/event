@@ -85,4 +85,24 @@ describe('RbacGuard', () => {
     expect(RbacGuard.can(headAcaraActor, 'disburse', 'benefit_disburse', ctx)).toBe(false);
     expect(RbacGuard.can(volunteerActor, 'disburse', 'benefit_disburse', ctx)).toBe(false);
   });
+
+  it('lets division heads write only their own division tasks', () => {
+    const own: ResourceContext = { organizationId: orgA, divisionId: divAcara };
+    const other: ResourceContext = { organizationId: orgA, divisionId: divLogistik };
+    expect(RbacGuard.can(headAcaraActor, 'read', 'task', other)).toBe(true);
+    expect(RbacGuard.can(headAcaraActor, 'write', 'task', own)).toBe(true);
+    expect(RbacGuard.can(headAcaraActor, 'write', 'task', other)).toBe(false);
+    expect(RbacGuard.can(volunteerActor, 'read', 'task', own)).toBe(false);
+  });
+
+  it('shows the rundown to volunteers but keeps budget and editing with managers', () => {
+    const ctx: ResourceContext = { organizationId: orgA };
+    expect(RbacGuard.can(volunteerActor, 'read', 'rundown', ctx)).toBe(true);
+    expect(RbacGuard.can(volunteerActor, 'write', 'rundown', ctx)).toBe(false);
+    expect(RbacGuard.can(headAcaraActor, 'write', 'rundown', ctx)).toBe(false);
+    expect(RbacGuard.can(headAcaraActor, 'read', 'budget', ctx)).toBe(true);
+    expect(RbacGuard.can(headAcaraActor, 'write', 'budget', ctx)).toBe(false);
+    expect(RbacGuard.can(volunteerActor, 'read', 'budget', ctx)).toBe(false);
+    expect(RbacGuard.can(ownerActor, 'write', 'budget', ctx)).toBe(true);
+  });
 });

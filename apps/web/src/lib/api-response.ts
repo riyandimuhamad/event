@@ -56,3 +56,18 @@ export function apiError(err: unknown, fallback: string, status = 400) {
   if (known) return jsonError(message, known.message, known.status);
   return jsonError('BUSINESS_RULE', message || fallback, status);
 }
+
+/** Reads orgSlug + eventId from the query string. Throws a 400-mapped error when eventId is missing. */
+export function eventParams(req: Request) {
+  const { searchParams } = new URL(req.url);
+  const eventId = searchParams.get('eventId');
+  if (!eventId) throw new Error('Parameter eventId wajib diisi');
+  return { orgSlug: searchParams.get('orgSlug') || '', eventId, searchParams };
+}
+
+/** Parses a JSON body with a zod-like schema; throws the first issue message (mapped to 400). */
+export async function parseBody<T>(req: Request, schema: { safeParse: (v: unknown) => { success: true; data: T } | { success: false; error: { issues: Array<{ message: string }> } } }) {
+  const parsed = schema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message || 'Data tidak valid');
+  return parsed.data;
+}

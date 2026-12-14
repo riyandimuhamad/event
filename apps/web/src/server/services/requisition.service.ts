@@ -6,6 +6,7 @@ import {
   RequisitionStatus,
   RequisitionPriority,
 } from '@eventops/shared';
+import { NotificationService } from './notification.service';
 import { AuditLogger } from '@/lib/audit/audit-logger';
 
 export interface CreateRequisitionInput {
@@ -165,6 +166,11 @@ export class RequisitionService {
       );
 
       return created;
+    }).then(async (created) => {
+      if (created.status === 'SUBMITTED') {
+        await RequisitionService.notifyTransition(actor, created, 'SUBMITTED');
+      }
+      return created;
     });
   }
 
@@ -203,7 +209,7 @@ export class RequisitionService {
       throw err;
     }
 
-    return prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       const updated = await tx.requisition.update({
         where: { id: req.id },
         data: {
@@ -239,5 +245,75 @@ export class RequisitionService {
 
       return updated;
     });
+
+    await RequisitionService.notifyTransition(actor, req, targetStatus, reason);
+    return result;
+  }
+
+  private static async notifyTransition(
+    actor: Actor,
+    req: { id: string; eventId: string; code: string; title: string; requestedBy: string; fromDivisionId: string; toDivisionId: string },
+    status: string,
+    reason?: string
+  ) {
+    const link = await NotificationService.eventPath(actor.organizationId, req.eventId, `requisitions?open=${req.id}`);
+    const label = `${req.code} · ${req.title}`;
+    if (status === 'SUBMITTED') {
+      await NotificationService.notify(
+        await NotificationService.divisionHeads([req.toDivisionId]),
+        { type: 'requisition.submitted', title: 'Kebutuhan baru masuk', body: label, link },
+        actor.userId
+      );
+      return;
+    }
+    const titles: Record<string, string> = {
+      APPROVED: 'Kebutuhan disetujui',
+      REJECTED: 'Kebutuhan ditolak',
+      IN_PROGRESS: 'Kebutuhan sedang dikerjakan',
+      FULFILLED: 'Kebutuhan terpenuhi',
+    };
+    if (!titles[status]) return;
+    await NotificationService.notify(
+      [req.requestedBy, ...(await NotificationService.divisionHeads([req.fromDivisionId]))],
+      { type: `requisition.${status.toLowerCase()}`, title: titles[status], body: reason ? `${label}. Alasan: ${reason}` : label, link },
+      actor.userId
+    );
+  }
+
+  public static async listComments(actor: Actor, requisitionId: string) {
+    const req = await prisma.requisition.findFirst({ where: withOrgScope(actor.organizationId, { id: requisitionId }) });
+    if (!req) throw new Error('NOT_FOUND');
+    if (!RbacGuard.can(actor, 'read', 'requisition', { organizationId: actor.organizationId, eventId: req.eventId })) {
+      throw new Error('FORBIDDEN');
+    }
+    const comments = await prisma.comment.findMany({
+      where: { organizationId: actor.organizationId, entityType: 'Requisition', entityId: requisitionId, deletedAt: null },
+      include: { author: { select: { id: true, fullName: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+    return comments.map((c) => ({ id: c.id, body: c.body, createdAt: c.createdAt, author: c.author }));
+  }
+
+  /** PRD M8: discussion thread on a requisition. Anyone who can read it may comment. */
+  public static async addComment(actor: Actor, requisitionId: string, body: string) {
+    const text = body.trim();
+    if (text.length < 1) throw new Error('Komentar tidak boleh kosong');
+    if (text.length > 2000) throw new Error('Komentar maksimal 2000 karakter');
+    const req = await prisma.requisition.findFirst({ where: withOrgScope(actor.organizationId, { id: requisitionId }) });
+    if (!req) throw new Error('NOT_FOUND');
+    if (!RbacGuard.can(actor, 'read', 'requisition', { organizationId: actor.organizationId, eventId: req.eventId })) {
+      throw new Error('FORBIDDEN');
+    }
+    const comment = await prisma.comment.create({
+      data: { organizationId: actor.organizationId, entityType: 'Requisition', entityId: req.id, authorId: actor.userId, body: text },
+      include: { author: { select: { id: true, fullName: true } } },
+    });
+    const link = await NotificationService.eventPath(actor.organizationId, req.eventId, `requisitions?open=${req.id}`);
+    await NotificationService.notify(
+      [req.requestedBy, ...(await NotificationService.divisionHeads([req.fromDivisionId, req.toDivisionId]))],
+      { type: 'requisition.comment', title: `Komentar baru di ${req.code}`, body: text.slice(0, 140), link },
+      actor.userId
+    );
+    return { id: comment.id, body: comment.body, createdAt: comment.createdAt, author: comment.author };
   }
 }

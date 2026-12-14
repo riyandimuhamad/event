@@ -13,9 +13,41 @@ export class TalentService {
       where: { eventId },
       include: {
         shows: { orderBy: { startsAt: 'asc' } },
+        communications: { orderBy: { occurredAt: 'desc' }, take: 20 },
       },
       orderBy: { name: 'asc' },
     });
+  }
+
+  public static async logCommunication(
+    actor: Actor,
+    eventId: string,
+    talentId: string,
+    input: { channel: string; summary: string; occurredAt?: string | null }
+  ) {
+    if (!RbacGuard.can(actor, 'write', 'talent', { organizationId: actor.organizationId, eventId, talentId })) {
+      throw new Error('FORBIDDEN');
+    }
+    const talent = await prisma.talent.findFirst({ where: { id: talentId, eventId, event: { organizationId: actor.organizationId } } });
+    if (!talent) throw new Error('NOT_FOUND');
+    if (!['EMAIL', 'PHONE', 'WHATSAPP', 'IN_PERSON'].includes(input.channel)) throw new Error('Saluran komunikasi tidak valid');
+    const summary = input.summary.trim();
+    if (summary.length < 3) throw new Error('Ringkasan minimal 3 karakter');
+    const occurredAt = input.occurredAt ? new Date(input.occurredAt) : new Date();
+    if (Number.isNaN(occurredAt.getTime())) throw new Error('Waktu tidak valid');
+    const row = await prisma.talentCommunication.create({
+      data: { talentId, channel: input.channel, summary, occurredAt, loggedBy: actor.userId },
+    });
+    await AuditLogger.log({
+      organizationId: actor.organizationId,
+      eventId,
+      actorId: actor.userId,
+      action: 'talent.communication_logged',
+      entityType: 'Talent',
+      entityId: talent.id,
+      after: { name: talent.name, channel: input.channel },
+    });
+    return row;
   }
 
   public static async createTalent(

@@ -19,6 +19,7 @@ export default async function TalentsPage({ params }: TalentsPageProps) {
     where: { eventId: params.eventId, ...(actor.eventRole === 'TALENT_MANAGER' ? { id: actor.talentId || '' } : {}) },
     include: {
       shows: { orderBy: { startsAt: 'asc' } },
+      communications: { orderBy: { occurredAt: 'desc' }, take: 30 },
     },
     orderBy: { name: 'asc' },
   });
@@ -38,6 +39,12 @@ export default async function TalentsPage({ params }: TalentsPageProps) {
       stageName: s.stageName,
       startsAt: s.startsAt.toISOString(),
       endsAt: s.endsAt.toISOString(),
+    })),
+    communications: tlt.communications.map((c) => ({
+      id: c.id,
+      channel: c.channel as 'EMAIL' | 'PHONE' | 'WHATSAPP' | 'IN_PERSON',
+      summary: c.summary,
+      occurredAt: c.occurredAt.toISOString(),
     })),
   }));
 

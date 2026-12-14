@@ -18,7 +18,12 @@ export type RbacResource =
   | 'sponsor'
   | 'benefit'
   | 'benefit_disburse'
-  | 'audit_log';
+  | 'audit_log'
+  | 'task'
+  | 'rundown'
+  | 'budget'
+  | 'incident'
+  | 'report';
 
 export interface Actor {
   userId: string;
@@ -210,6 +215,38 @@ export class RbacGuard {
       case 'audit_log':
         if (eventRole === 'DIVISION_HEAD') {
           return action === 'read' && (!context?.divisionId || context.divisionId === actor.divisionId);
+        }
+        return false;
+
+      case 'task':
+        // Division heads and committee work their own division's tasks and can see everyone else's.
+        if (eventRole === 'DIVISION_HEAD' || eventRole === 'COMMITTEE') {
+          if (action === 'read') return true;
+          if (action === 'write') return !context?.divisionId || context.divisionId === actor.divisionId;
+        }
+        return false;
+
+      case 'rundown':
+        // Everyone working the event follows the run of show; only managers edit it.
+        if (
+          eventRole === 'DIVISION_HEAD' ||
+          eventRole === 'COMMITTEE' ||
+          eventRole === 'VOLUNTEER' ||
+          eventRole === 'TALENT_MANAGER' ||
+          eventRole === 'VENDOR_ADMIN'
+        ) {
+          return action === 'read';
+        }
+        return false;
+
+      case 'budget':
+      case 'report':
+        if (eventRole === 'DIVISION_HEAD') return action === 'read';
+        return false;
+
+      case 'incident':
+        if (eventRole === 'DIVISION_HEAD' || eventRole === 'COMMITTEE') {
+          return action === 'read' || action === 'write';
         }
         return false;
 

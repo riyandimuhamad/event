@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { CheckCircle2, AlertTriangle, XCircle, CloudOff, RefreshCw, Lock, Unlock, ScanLine, Users, Utensils, Plus, Camera } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, XCircle, CloudOff, RefreshCw, Lock, Unlock, ScanLine, Users, Utensils, Plus, Camera, HardHat, LogIn, LogOut } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, EmptyState, Field, Modal, PageHeader, Progress, SearchInput, Segmented, MetricGrid, StatCard, Tabs, apiRequest, cn } from '@/components/ui/kit';
 import { useToast } from '@/components/ui/Toast';
 import { formatTime } from '@/lib/format';
@@ -35,6 +35,16 @@ interface CheckInRow {
   fullName: string;
   shiftName: string;
   checkedInAt: string;
+  checkedOutAt?: string | null;
+}
+
+interface CrewRow {
+  id: string;
+  fullName: string;
+  role: string;
+  vendorName: string;
+  checkedInAt: string | null;
+  checkedOutAt: string | null;
 }
 
 interface QueuedOp {
@@ -57,6 +67,7 @@ interface Props {
   slots: Slot[];
   initialSlotId: string;
   initialRecipients: Recipient[];
+  crews?: CrewRow[];
 }
 
 const SLOT_KINDS: Array<{ value: string; label: string; start: string; end: string }> = [
@@ -216,7 +227,25 @@ export function DayOfClient(props: Props) {
   const qs = `orgSlug=${orgSlug}&eventId=${eventId}`;
   const queueKey = `eventops:queue:${eventId}`;
 
-  const [tab, setTab] = useState<'checkin' | 'consumption'>(props.canCheckIn ? 'checkin' : 'consumption');
+  const [tab, setTab] = useState<'checkin' | 'consumption' | 'crew'>(props.canCheckIn ? 'checkin' : 'consumption');
+  const [direction, setDirection] = useState<'in' | 'out'>('in');
+  const [crews, setCrews] = useState<CrewRow[]>(props.crews || []);
+  const [crewBusy, setCrewBusy] = useState<string | null>(null);
+  const [crewSearch, setCrewSearch] = useState('');
+
+  const markCrew = async (c: CrewRow, dir: 'IN' | 'OUT') => {
+    setCrewBusy(c.id);
+    try {
+      const res = await apiRequest<{ at: string }>(`/api/v1/vendors/crews/${c.id}/attendance?${qs}`, { method: 'POST', body: JSON.stringify({ direction: dir }) });
+      setCrews((prev) =>
+        prev.map((x) => (x.id === c.id ? (dir === 'IN' ? { ...x, checkedInAt: res.at, checkedOutAt: null } : { ...x, checkedOutAt: res.at }) : x))
+      );
+    } catch (err) {
+      toast.error('Gagal mencatat kehadiran', (err as Error).message);
+    } finally {
+      setCrewBusy(null);
+    }
+  };
 
   // ---- Offline queue (persisted so a reload never loses scans)
   const [queue, setQueue] = useState<QueuedOp[]>([]);
@@ -303,6 +332,29 @@ export function DayOfClient(props: Props) {
     const value = raw.trim().toUpperCase();
     if (!value) return;
     setResult(null);
+
+    if (direction === 'out') {
+      if (!online) {
+        setResult({ tone: 'danger', title: 'Check-out butuh koneksi', detail: 'Catat check-out setelah sinyal kembali.' });
+        return;
+      }
+      setChecking(true);
+      try {
+        const data = await apiRequest<{ message: string; shiftName: string; volunteer: { fullName: string; code: string } }>(`/api/v1/volunteers/checkout?${qs}`, {
+          method: 'POST',
+          body: JSON.stringify({ code: value }),
+        });
+        setResult({ tone: 'success', title: `${data.volunteer.fullName} · ${data.volunteer.code}`, detail: `${data.message} Shift: ${data.shiftName}` });
+        router.refresh();
+      } catch (err) {
+        setResult({ tone: 'danger', title: `Check-out ${value} gagal`, detail: (err as Error).message });
+      } finally {
+        setChecking(false);
+        setCode('');
+        codeRef.current?.focus();
+      }
+      return;
+    }
 
     if (!online) {
       enqueue({ type: 'CHECK_IN', payload: { volunteerCode: value }, label: `Check-in ${value}` });
@@ -455,6 +507,7 @@ export function DayOfClient(props: Props) {
   const tabs = [
     ...(canCheckIn ? [{ value: 'checkin' as const, label: 'Check-in', icon: <ScanLine className="h-4 w-4" /> }] : []),
     ...(slots.length > 0 || canServe ? [{ value: 'consumption' as const, label: 'Konsumsi', icon: <Utensils className="h-4 w-4" /> }] : []),
+    ...(canCheckIn && crews.length > 0 ? [{ value: 'crew' as const, label: 'Kru vendor', icon: <HardHat className="h-4 w-4" /> }] : []),
   ];
 
   return (
@@ -495,6 +548,20 @@ export function DayOfClient(props: Props) {
           <Card className="lg:col-span-2">
             <CardHeader title="Pos check-in" description="Ketik kode di ID card, scan QR dengan kamera, atau pakai pemindai barcode USB." />
             <div className="px-5 pb-5">
+              <div className="mb-3">
+                <Segmented
+                  value={direction}
+                  onChange={(v) => {
+                    setDirection(v);
+                    setResult(null);
+                    codeRef.current?.focus();
+                  }}
+                  items={[
+                    { value: 'in', label: 'Datang (check-in)' },
+                    { value: 'out', label: 'Pulang (check-out)' },
+                  ]}
+                />
+              </div>
               <form onSubmit={submitCheckIn} className="flex flex-col gap-2 sm:flex-row">
                 <input
                   ref={codeRef}
@@ -508,7 +575,7 @@ export function DayOfClient(props: Props) {
                 />
                 <div className="flex gap-2">
                   <Button type="submit" variant="primary" size="lg" loading={checking} className="h-12 flex-1 sm:flex-none">
-                    Check-in
+                    {direction === 'in' ? 'Check-in' : 'Check-out'}
                   </Button>
                   <Button size="lg" className="h-12" icon={<Camera className="h-4 w-4" />} onClick={() => setScanning(true)} aria-label="Scan QR dengan kamera">
                     <span className="sm:hidden">Scan QR</span>
@@ -558,7 +625,10 @@ export function DayOfClient(props: Props) {
                         <div className="truncate font-medium text-text">{c.fullName}</div>
                         <div className="truncate text-xs text-text-muted">{c.code} · {c.shiftName}</div>
                       </div>
-                      <span className="shrink-0 text-xs tabular-nums text-text-muted">{formatTime(c.checkedInAt)}</span>
+                      <span className="shrink-0 text-right text-xs tabular-nums text-text-muted">
+                        {formatTime(c.checkedInAt)}
+                        {c.checkedOutAt && <span className="block text-text-subtle">pulang {formatTime(c.checkedOutAt)}</span>}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -566,6 +636,47 @@ export function DayOfClient(props: Props) {
             </div>
           </Card>
         </div>
+      ) : tab === 'crew' ? (
+        <Card className="overflow-hidden">
+          <CardHeader
+            title="Kehadiran kru vendor"
+            description={`${crews.filter((c) => c.checkedInAt && !c.checkedOutAt).length} dari ${crews.length} kru sedang di lokasi`}
+          />
+          <div className="border-t border-border-subtle p-3">
+            <SearchInput value={crewSearch} onChange={setCrewSearch} placeholder="Cari nama kru atau vendor" />
+          </div>
+          <ul className="border-t border-border-subtle">
+            {crews
+              .filter((c) => !crewSearch || `${c.fullName} ${c.vendorName}`.toLowerCase().includes(crewSearch.toLowerCase()))
+              .map((c) => {
+                const onSite = c.checkedInAt && !c.checkedOutAt;
+                return (
+                  <li key={c.id} className="flex items-center gap-3 border-b border-border-subtle px-5 py-2.5 last:border-0">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13px] font-medium text-text">{c.fullName}</p>
+                      <p className="truncate text-[12px] text-text-muted">
+                        {c.vendorName} · {c.role}
+                        {c.checkedInAt && ` · datang ${formatTime(c.checkedInAt)}`}
+                        {c.checkedOutAt && `, pulang ${formatTime(c.checkedOutAt)}`}
+                      </p>
+                    </div>
+                    {onSite ? (
+                      <>
+                        <Badge tone="success">Di lokasi</Badge>
+                        <Button size="sm" icon={<LogOut className="h-3.5 w-3.5" />} loading={crewBusy === c.id} onClick={() => markCrew(c, 'OUT')}>
+                          Pulang
+                        </Button>
+                      </>
+                    ) : (
+                      <Button size="sm" variant={c.checkedOutAt ? 'ghost' : 'primary'} icon={<LogIn className="h-3.5 w-3.5" />} loading={crewBusy === c.id} onClick={() => markCrew(c, 'IN')}>
+                        {c.checkedOutAt ? 'Datang lagi' : 'Hadir'}
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+          </ul>
+        </Card>
       ) : slots.length === 0 ? (
         <Card>
           <EmptyState

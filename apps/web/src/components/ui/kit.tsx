@@ -5,7 +5,7 @@ import { Loader2, X } from 'lucide-react';
 
 import { cn } from '@/lib/format';
 
-export { cn, formatRupiah, formatDate, cleanName } from '@/lib/format';
+export { cn, formatRupiah, formatDate, formatTime, cleanName, toWibInput, fromWibInput } from '@/lib/format';
 import { buttonClass, type ButtonVariant, type ButtonSize } from './button-class';
 
 /* ------------------------------------------------------------------ Button */

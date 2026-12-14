@@ -52,6 +52,28 @@ const ACTION_LABELS: Record<string, string> = {
   'benefit.certificate_printed': 'mencetak sertifikat',
   'benefit.certificate_delivered': 'menandai sertifikat diterima',
   'benefit.disbursed': 'mencairkan fee',
+  'task.created': 'membuat tugas',
+  'task.updated': 'memperbarui tugas',
+  'task.status_changed': 'mengubah status tugas',
+  'task.deleted': 'menghapus tugas',
+  'rundown.created': 'menambah agenda rundown',
+  'rundown.updated': 'memperbarui agenda rundown',
+  'rundown.status_changed': 'mengubah status agenda rundown',
+  'rundown.deleted': 'menghapus agenda rundown',
+  'budget.created': 'menambah pos anggaran',
+  'budget.updated': 'memperbarui pos anggaran',
+  'budget.deleted': 'menghapus pos anggaran',
+  'incident.reported': 'melaporkan insiden',
+  'incident.resolved': 'menandai insiden tertangani',
+  'incident.reopened': 'membuka kembali insiden',
+  'requisition.commented': 'mengomentari kebutuhan',
+  'volunteer.self_registered': 'mendaftar sebagai volunteer',
+  'volunteer.checked_out': 'mencatat check-out volunteer',
+  'event.registration_opened': 'membuka pendaftaran volunteer',
+  'event.registration_closed': 'menutup pendaftaran volunteer',
+  'vendor_crew.checked_in': 'mencatat kehadiran kru vendor',
+  'vendor_crew.checked_out': 'mencatat kru vendor pulang',
+  'talent.communication_logged': 'mencatat komunikasi talent',
 };
 
 export function auditActionLabel(action: string): string {
@@ -62,7 +84,7 @@ export function auditActionLabel(action: string): string {
 export function auditSubject(after: unknown): string | null {
   if (!after || typeof after !== 'object') return null;
   const a = after as Record<string, unknown>;
-  for (const key of ['title', 'name', 'fullName', 'companyName', 'code', 'label']) {
+  for (const key of ['title', 'name', 'fullName', 'companyName', 'code', 'label', 'description']) {
     if (typeof a[key] === 'string' && a[key]) return a[key] as string;
   }
   return null;

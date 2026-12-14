@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, Mic2, CalendarPlus, Trash2, Phone, Mail } from 'lucide-react';
 import { Actor } from '@eventops/shared';
+import { TalentCommLog, CommRow, CHANNELS } from './talent-comm-log';
 import { Badge, Button, Card, EmptyState, Field, Modal, PageHeader, Tabs, apiRequest, formatDate, formatRupiah } from '@/components/ui/kit';
 import { useToast } from '@/components/ui/Toast';
 
@@ -25,6 +26,7 @@ interface TalentData {
   fee: number | null;
   contractStatus: string;
   shows: TalentShowData[];
+  communications: CommRow[];
 }
 
 interface TalentsClientProps {
@@ -62,11 +64,13 @@ export function TalentsClient({ initialTalents, actor, orgSlug, eventId }: Talen
     riderNotes: '',
   });
   const [showFor, setShowFor] = useState<TalentData | null>(null);
+  const [commFor, setCommFor] = useState<string | null>(null);
   const [showForm, setShowForm] = useState({ stageName: '', startsAt: '', endsAt: '' });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const talents = initialTalents;
+  const commTalent = talents.find((t) => t.id === commFor) || null;
 
   const rundown = useMemo(() => {
     const all = talents
@@ -188,7 +192,7 @@ export function TalentsClient({ initialTalents, actor, orgSlug, eventId }: Talen
         onChange={setTab}
         items={[
           { value: 'talents', label: 'Daftar talent', count: talents.length },
-          { value: 'rundown', label: 'Rundown', count: talents.reduce((a, t) => a + t.shows.length, 0) },
+          { value: 'rundown', label: 'Jadwal tampil', count: talents.reduce((a, t) => a + t.shows.length, 0) },
         ]}
       />
 
@@ -272,6 +276,23 @@ export function TalentsClient({ initialTalents, actor, orgSlug, eventId }: Talen
                   )}
                 </div>
 
+                <div className="mt-4 border-t border-border pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-text-muted">Komunikasi terakhir</p>
+                    <button type="button" onClick={() => setCommFor(t.id)} className="text-[12px] font-medium text-accent hover:underline">
+                      {t.communications.length > 0 ? `Lihat ${t.communications.length}` : canManage ? 'Catat' : ''}
+                    </button>
+                  </div>
+                  {t.communications[0] ? (
+                    <p className="mt-1 line-clamp-2 text-[13px]">
+                      <span className="text-text-muted">{CHANNELS[t.communications[0].channel]?.label} · {formatDate(t.communications[0].occurredAt)}:</span>{' '}
+                      {t.communications[0].summary}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[13px] text-text-subtle">Belum ada catatan.</p>
+                  )}
+                </div>
+
                 {canManage && (
                   <div className="mt-auto flex items-center justify-between gap-2 pt-4">
                     <Button
@@ -296,7 +317,7 @@ export function TalentsClient({ initialTalents, actor, orgSlug, eventId }: Talen
         )
       ) : rundown.length === 0 ? (
         <Card>
-          <EmptyState title="Rundown masih kosong" description="Jadwalkan penampilan dari kartu talent." />
+          <EmptyState title="Belum ada jadwal tampil" description="Jadwalkan penampilan dari kartu talent." />
         </Card>
       ) : (
         <div className="space-y-4">
@@ -432,6 +453,14 @@ export function TalentsClient({ initialTalents, actor, orgSlug, eventId }: Talen
           )}
         </form>
       </Modal>
+      <TalentCommLog
+        open={!!commTalent}
+        onClose={() => setCommFor(null)}
+        talent={commTalent}
+        qs={qs}
+        canWrite={canManage}
+        onAdded={() => router.refresh()}
+      />
     </div>
   );
 }

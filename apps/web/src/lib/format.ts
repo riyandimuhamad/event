@@ -42,3 +42,17 @@ export function slugify(input: string) {
     .replace(/^-+|-+$/g, '')
     .slice(0, 48);
 }
+
+/** ISO → value for <input type="datetime-local"> in WIB, whatever the device timezone. */
+export function toWibInput(d: string | Date | null | undefined) {
+  if (!d) return '';
+  const date = typeof d === 'string' ? new Date(d) : d;
+  const wib = new Date(date.getTime() + 7 * 3600 * 1000);
+  return wib.toISOString().slice(0, 16);
+}
+
+/** <input type="datetime-local"> value interpreted as WIB → ISO string. */
+export function fromWibInput(v: string) {
+  if (!v) return null;
+  return new Date(`${v}:00+07:00`).toISOString();
+}

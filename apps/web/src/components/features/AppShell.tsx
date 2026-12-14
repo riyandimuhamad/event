@@ -27,10 +27,16 @@ import {
   Plus,
   Settings,
   UserRound,
+  ListTodo,
+  Wallet,
+  CalendarRange,
+  ShieldAlert,
+  FileBarChart,
 } from 'lucide-react';
 import { Actor, RbacGuard } from '@eventops/shared';
 import { Avatar, cn } from '@/components/ui/kit';
 import { LogoMark } from '@/components/ui/logo';
+import { NotificationBell } from './notification-bell';
 
 export interface ShellEvent {
   id: string;
@@ -62,6 +68,11 @@ const SECTION_TITLES: Record<string, string> = {
   'pre-event': 'Pra-event',
   'day-of': 'Hari H',
   'post-event': 'Pasca-event',
+  tasks: 'Tugas',
+  rundown: 'Rundown',
+  budget: 'Anggaran',
+  incidents: 'Insiden',
+  report: 'Laporan',
 };
 
 function eventNav(orgSlug: string, eventId: string, actor: Actor) {
@@ -78,12 +89,14 @@ function eventNav(orgSlug: string, eventId: string, actor: Actor) {
         { title: 'Divisi', href: `${base}/divisions`, icon: Network, show: can('division') },
         { title: 'Panitia', href: `${base}/committee`, icon: ShieldCheck, show: can('committee') },
         { title: 'Volunteer', href: `${base}/volunteers`, icon: Users, show: can('volunteer') },
+        { title: 'Tugas', href: `${base}/tasks`, icon: ListTodo, show: can('task') },
       ],
     },
     {
       label: 'Operasional',
       items: [
         { title: 'Kebutuhan', href: `${base}/requisitions`, icon: ClipboardList, show: can('requisition') },
+        { title: 'Anggaran', href: `${base}/budget`, icon: Wallet, show: can('budget') },
         { title: 'Vendor & kru', href: `${base}/vendors`, icon: Truck, show: can('vendor') },
         { title: 'Talent', href: `${base}/talents`, icon: Mic2, show: can('talent') },
         { title: 'Sponsor', href: `${base}/sponsors`, icon: Handshake, show: can('sponsor') },
@@ -93,8 +106,11 @@ function eventNav(orgSlug: string, eventId: string, actor: Actor) {
       label: 'Pelaksanaan',
       items: [
         { title: 'Pra-event', href: `${base}/pre-event`, icon: PackageOpen, show: can('logistics') },
+        { title: 'Rundown', href: `${base}/rundown`, icon: CalendarRange, show: can('rundown') },
         { title: 'Hari H', href: `${base}/day-of`, icon: ScanLine, show: can('consumption') || can('checkin') },
+        { title: 'Insiden', href: `${base}/incidents`, icon: ShieldAlert, show: can('incident') },
         { title: 'Pasca-event', href: `${base}/post-event`, icon: Award, show: can('benefit') },
+        { title: 'Laporan', href: `${base}/report`, icon: FileBarChart, show: can('report') },
       ],
     },
   ];
@@ -423,6 +439,7 @@ export function AppShell({ orgSlug, orgName, event, events, organizations, actor
             )}
           </nav>
 
+          <NotificationBell />
           <UserMenu user={user} orgSlug={orgSlug} />
         </header>
 
